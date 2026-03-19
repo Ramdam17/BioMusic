@@ -1,0 +1,1989 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BIOMUSIC</title>
+<style>
+/* ─── Reset & Base ─────────────────────────────────────────── */
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+:root {
+  --bg: #0a0a1a;
+  --bg2: #0e0e24;
+  --surface: #12122a;
+  --border: rgba(255,255,255,0.06);
+  --text: #e0e0f0;
+  --text-dim: rgba(255,255,255,0.4);
+  --ch1: #00f0ff;
+  --ch2: #f0ff00;
+  --ch3: #ff00ff;
+  --thresh-a: #22ff88;
+  --thresh-b: #00ccff;
+  --thresh-c: #ff9900;
+  --thresh-d: #ff2255;
+  --glow-spread: 12px;
+}
+
+html, body {
+  width: 100vw; height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', 'Consolas', monospace;
+  cursor: default;
+  user-select: none;
+}
+
+/* Subtle vignette overlay */
+body::after {
+  content: '';
+  position: fixed; inset: 0;
+  background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,0.6) 100%);
+  pointer-events: none;
+  z-index: 9999;
+}
+
+/* ─── Layout ───────────────────────────────────────────────── */
+#app {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  width: 100vw; height: 100vh;
+}
+
+#header {
+  text-align: center;
+  padding: 12px 0 6px;
+  letter-spacing: 0.6em;
+  font-size: 1.6rem;
+  font-weight: 200;
+  color: rgba(255,255,255,0.25);
+  text-transform: uppercase;
+}
+#header span {
+  background: linear-gradient(90deg, var(--ch1), var(--ch2), var(--ch3));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  font-weight: 600;
+}
+
+#main {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr;
+  gap: 0;
+  min-height: 0;
+}
+
+#footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 20px;
+  background: var(--bg2);
+  border-top: 1px solid var(--border);
+}
+
+/* ─── Shader Panels ────────────────────────────────────────── */
+.shader-panel {
+  position: relative;
+  overflow: hidden;
+  background: #000;
+  border-right: 1px solid var(--border);
+}
+.shader-panel:last-child {
+  border-right: none;
+  border-left: 1px solid var(--border);
+}
+.shader-panel canvas {
+  width: 100%; height: 100%;
+  display: block;
+}
+.shader-label {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.65rem;
+  color: var(--text-dim);
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+/* ─── Center Panel (Channels) ──────────────────────────────── */
+#center {
+  display: grid;
+  grid-template-rows: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px 8px;
+  overflow: hidden;
+}
+
+.channel {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto 1fr auto auto;
+  gap: 2px 8px;
+  background: var(--surface);
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ch-header {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--border);
+}
+.ch-name {
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.ch-zone {
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: 3px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.zone-idle       { background: rgba(255,255,255,0.05); color: var(--text-dim); }
+.zone-proximity  { background: rgba(34,255,136,0.15); color: var(--thresh-a); }
+.zone-deadzone   { background: rgba(255,153,0,0.1); color: var(--thresh-c); }
+.zone-touch      { background: rgba(255,34,85,0.2); color: var(--thresh-d); }
+.zone-saturated  { background: rgba(255,34,85,0.35); color: #ff5577; }
+
+/* Waveform canvas */
+.ch-waveform {
+  grid-column: 1;
+  min-height: 0;
+  border-radius: 4px;
+  background: rgba(0,0,0,0.3);
+  cursor: ns-resize;
+}
+.ch-waveform canvas {
+  width: 100%; height: 100%;
+  display: block;
+  border-radius: 4px;
+}
+
+/* VU meter */
+.ch-vu {
+  grid-column: 2;
+  grid-row: 2 / 4;
+  width: 50px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.vu-canvas {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border-radius: 3px;
+  background: rgba(0,0,0,0.3);
+}
+.vu-canvas canvas {
+  width: 100%; height: 100%;
+  display: block;
+}
+.vu-value {
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Slider row */
+.ch-sliders {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.slider-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.slider-label {
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.slider-value {
+  font-size: 0.65rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+.slider-group input[type="range"] {
+  width: 100%;
+  height: 6px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: rgba(255,255,255,0.08);
+  border-radius: 3px;
+  outline: none;
+}
+.slider-group input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  cursor: pointer;
+  border: none;
+}
+
+/* CC bar */
+.ch-cc-bar {
+  grid-column: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255,255,255,0.05);
+  overflow: hidden;
+  position: relative;
+}
+.cc-fill {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.05s linear;
+}
+
+/* Slider thumb colors per threshold */
+.slider-a input::-webkit-slider-thumb { background: var(--thresh-a); box-shadow: 0 0 6px var(--thresh-a); }
+.slider-b input::-webkit-slider-thumb { background: var(--thresh-b); box-shadow: 0 0 6px var(--thresh-b); }
+.slider-c input::-webkit-slider-thumb { background: var(--thresh-c); box-shadow: 0 0 6px var(--thresh-c); }
+.slider-d input::-webkit-slider-thumb { background: var(--thresh-d); box-shadow: 0 0 6px var(--thresh-d); }
+
+/* ─── Expand / Solo Button ─────────────────────────────────── */
+.btn-expand {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  padding: 1px 5px;
+  cursor: pointer;
+  transition: all 0.15s;
+  line-height: 1.4;
+  font-family: inherit;
+  margin-left: 6px;
+}
+.btn-expand:hover {
+  color: var(--text);
+  border-color: rgba(255,255,255,0.25);
+}
+.btn-expand.active {
+  color: var(--ch1);
+  border-color: var(--ch1);
+  box-shadow: 0 0 6px rgba(0,240,255,0.3);
+}
+
+/* Hidden channel in solo mode */
+.channel.ch-hidden {
+  display: none;
+}
+
+/* ─── Footer Buttons ───────────────────────────────────────── */
+.btn {
+  padding: 6px 18px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.btn:hover {
+  border-color: rgba(255,255,255,0.2);
+  background: rgba(255,255,255,0.06);
+}
+.btn-save:hover { border-color: var(--thresh-a); box-shadow: 0 0 8px rgba(34,255,136,0.2); }
+.btn-load:hover { border-color: var(--ch1); box-shadow: 0 0 8px rgba(0,240,255,0.2); }
+.btn-fs:hover   { border-color: var(--ch3); box-shadow: 0 0 8px rgba(255,0,255,0.2); }
+
+.status-msg {
+  font-size: 0.65rem;
+  color: var(--text-dim);
+  min-width: 120px;
+  text-align: center;
+}
+
+/* ─── Max Override Input ──────────────────────────────────── */
+.max-override-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.max-override-group label {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+#max-override-input {
+  width: 70px;
+  padding: 4px 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.75rem;
+  text-align: center;
+}
+#max-override-input:focus {
+  outline: none;
+  border-color: var(--ch1);
+  box-shadow: 0 0 6px rgba(0,240,255,0.2);
+}
+#max-override-input::placeholder {
+  color: var(--text-dim);
+  opacity: 0.5;
+}
+
+/* ─── Scan-line overlay ────────────────────────────────────── */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0,0,0,0.04) 2px,
+    rgba(0,0,0,0.04) 4px
+  );
+  pointer-events: none;
+  z-index: 9998;
+}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- Header -->
+  <div id="header"><span>BIOMUSIC</span></div>
+
+  <!-- Main triptyque -->
+  <div id="main">
+    <!-- Left shader -->
+    <div class="shader-panel" id="shader-left">
+      <canvas id="gl-left"></canvas>
+      <div class="shader-label" id="shader-left-label">metaballs</div>
+    </div>
+
+    <!-- Center: 3 channels -->
+    <div id="center">
+      <!-- Channels are generated by JS -->
+    </div>
+
+    <!-- Right shader -->
+    <div class="shader-panel" id="shader-right">
+      <canvas id="gl-right"></canvas>
+      <div class="shader-label" id="shader-right-label">plasma</div>
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <div id="footer">
+    <button class="btn btn-save" onclick="sendCmd('save')">&#x1F4BE; Save</button>
+    <button class="btn btn-load" onclick="sendCmd('load')">&#x1F4C2; Load</button>
+    <div class="max-override-group">
+      <label for="max-override-input">Max</label>
+      <input type="text" id="max-override-input" placeholder="auto" inputmode="numeric">
+      <button class="btn" style="padding:4px 8px;font-size:0.65rem" onclick="resetMaxOverride()">1024</button>
+    </div>
+    <span class="status-msg" id="status">connecting...</span>
+    <button class="btn btn-fs" onclick="goFullscreen()">&#x26F6; Fullscreen</button>
+  </div>
+
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════
+     GLSL Shaders
+     ═══════════════════════════════════════════════════════════ -->
+
+<!-- Shared vertex shader (fullscreen quad) -->
+<script id="vs-quad" type="x-shader/x-vertex">#version 300 es
+in vec2 a_pos;
+void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }
+</script>
+
+<!-- Shader 1: Organic Metaballs -->
+<script id="fs-metaballs" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform float u_time;
+uniform float u_cc1, u_cc2, u_cc3;
+uniform float u_bpm;
+uniform vec2 u_res;
+out vec4 fragColor;
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / u_res;
+    vec2 p = (uv - 0.5) * 2.0;
+    p.x *= u_res.x / u_res.y;
+
+    float energy = (u_cc1 + u_cc2 + u_cc3) / 3.0;
+    float t = u_time * (0.3 + energy * 0.5);
+
+    float v = 0.0;
+    for (int i = 0; i < 5; i++) {
+        float fi = float(i);
+        float phase = fi * 1.2 + t;
+        vec2 center = vec2(
+            sin(phase * 0.7 + fi) * (0.5 + u_cc1 * 0.5),
+            cos(phase * 0.9 + fi * 1.5) * (0.5 + u_cc2 * 0.5)
+        );
+        float r = 0.15 + u_cc3 * 0.2 + fi * 0.03;
+        float d = length(p - center);
+        v += r / (d + 0.01);
+    }
+
+    vec3 col1 = vec3(0.0, 0.94, 1.0);
+    vec3 col2 = vec3(1.0, 0.0, 1.0);
+    vec3 col3 = vec3(0.94, 1.0, 0.0);
+    vec3 color = mix(col1, col2, sin(v * 0.5 + t) * 0.5 + 0.5);
+    color = mix(color, col3, sin(v * 0.3 - t * 0.7) * 0.5 + 0.5);
+
+    float intensity = smoothstep(1.5, 3.0, v) * (0.3 + energy * 0.7);
+    color *= intensity;
+
+    // Glow bloom
+    color += color * color * 0.5;
+
+    fragColor = vec4(color, 1.0);
+}
+</script>
+
+<!-- Shader 2: Plasma Noise Field -->
+<script id="fs-plasma" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform float u_time;
+uniform float u_cc1, u_cc2, u_cc3;
+uniform float u_bpm;
+uniform vec2 u_res;
+out vec4 fragColor;
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / u_res;
+    vec2 p = uv * 4.0;
+
+    float energy = (u_cc1 + u_cc2 + u_cc3) / 3.0;
+    float t = u_time * (0.2 + energy * 0.4);
+
+    float v1 = sin(p.x * (1.0 + u_cc1) + t);
+    float v2 = sin(p.y * (1.0 + u_cc2) + t * 1.3);
+    float v3 = sin((p.x + p.y) * (0.5 + u_cc3 * 0.5) + t * 0.7);
+    float v4 = sin(length(p - vec2(2.0)) * (1.5 + energy) + t * 0.5);
+
+    float v = (v1 + v2 + v3 + v4) * 0.25;
+
+    // Brand palette: smooth loop cyan → yellow → magenta → cyan
+    float phase = v * 0.5 + 0.5 + (u_cc1 - u_cc3) * 0.3;
+    float tp = fract(phase);
+    vec3 color = tp < 0.333
+        ? mix(vec3(0.0, 0.94, 1.0), vec3(0.94, 1.0, 0.0), tp * 3.0)
+        : tp < 0.666
+            ? mix(vec3(0.94, 1.0, 0.0), vec3(1.0, 0.0, 1.0), (tp - 0.333) * 3.0)
+            : mix(vec3(1.0, 0.0, 1.0), vec3(0.0, 0.94, 1.0), (tp - 0.666) * 3.0);
+
+    color *= 0.3 + energy * 0.7;
+    color *= color; // gamma-like boost for deeper darks
+
+    fragColor = vec4(color, 1.0);
+}
+</script>
+
+<!-- Shader 3: Plasma Globe (nimitz, Shadertoy XsjXRm) -->
+<script id="fs-nebula" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform float u_time;
+uniform float u_cc1, u_cc2, u_cc3;
+uniform float u_bpm;
+uniform vec2 u_res;
+uniform sampler2D u_noise;
+out vec4 fragColor;
+
+#define NUM_RAYS 13.
+#define VOLUMETRIC_STEPS 19
+#define MAX_ITER 35
+#define FAR 6.
+
+mat2 mm2(in float a){float c = cos(a), s = sin(a);return mat2(c,-s,s,c);}
+float nse1(in float x){return textureLod(u_noise, vec2(x*.01,1.),0.0).x;}
+
+float hash(float n){return fract(sin(n)*43758.5453);}
+
+float noise(in float x){ return nse1(x); }
+
+float noise(in vec3 p)
+{
+    vec3 ip = floor(p);
+    vec3 fp = fract(p);
+    fp = fp*fp*(3.0-2.0*fp);
+    vec2 tap = (ip.xy+vec2(37.0,17.0)*ip.z) + fp.xy;
+    vec2 rg = textureLod(u_noise, (tap + 0.5)/256.0, 0.0).yx;
+    return mix(rg.x, rg.y, fp.z);
+}
+
+const mat3 m3 = mat3( 0.00,  0.80,  0.60,
+                     -0.80,  0.36, -0.48,
+                     -0.60, -0.48,  0.64 );
+
+float flow(in vec3 p, in float t)
+{
+    float tm = u_time*1.1;
+    float z=2.;
+    float rz = 0.;
+    vec3 bp = p;
+    for (int i= 1; i < 5; i++ )
+    {
+        p += tm*.1;
+        rz+= (sin(noise(p+t*0.8)*6.)*0.5+0.5) /z;
+        p = mix(bp,p,0.6);
+        z *= 2.;
+        p *= 2.01;
+        p*= m3;
+    }
+    return rz;
+}
+
+float sins(in float x)
+{
+    float tm = u_time*1.1;
+    float rz = 0.;
+    float z = 2.;
+    for (int i= 0; i < 3; i++ )
+    {
+        rz += abs(fract(x*1.4)-0.5)/z;
+        x *= 1.3;
+        z *= 1.15;
+        x -= tm*.65*z;
+    }
+    return rz;
+}
+
+float segm( vec3 p, vec3 a, vec3 b)
+{
+    vec3 pa = p - a;
+    vec3 ba = b - a;
+    float h = clamp( dot(pa,ba)/dot(ba,ba), 0.0, 1. );
+    return length( pa - ba*h )*.5;
+}
+
+vec3 path(in float i, in float d)
+{
+    vec3 en = vec3(0.,0.,1.);
+    float sns2 = sins(d+i*0.5)*0.22;
+    float sns = sins(d+i*.6)*0.21;
+    en.xz *= mm2((hash(i*10.569)-.5)*6.2+sns2);
+    en.xy *= mm2((hash(i*4.732)-.5)*6.2+sns);
+    return en;
+}
+
+vec2 map(vec3 p, float i)
+{
+    float lp = length(p);
+    vec3 bg = vec3(0.);
+    vec3 en = path(i,lp);
+    float ins = smoothstep(0.11,.46,lp);
+    float outs = .15+smoothstep(.0,.15,abs(lp-1.));
+    p *= ins*outs;
+    float id = ins*outs;
+    float rz = segm(p, bg, en)-0.011;
+    return vec2(rz,id);
+}
+
+float march(in vec3 ro, in vec3 rd, in float startf, in float maxd, in float j)
+{
+    float precis = 0.001;
+    float h=0.5;
+    float d = startf;
+    for( int i=0; i<MAX_ITER; i++ )
+    {
+        if( abs(h)<precis||d>maxd ) break;
+        d += h*1.2;
+        float res = map(ro+rd*d, j).x;
+        h = res;
+    }
+    return d;
+}
+
+// Brand palette: cyan → yellow → magenta
+vec3 brandPalette(float t) {
+    t = fract(t);
+    return t < 0.333
+        ? mix(vec3(0.0, 0.94, 1.0), vec3(0.94, 1.0, 0.0), t * 3.0)
+        : t < 0.666
+            ? mix(vec3(0.94, 1.0, 0.0), vec3(1.0, 0.0, 1.0), (t - 0.333) * 3.0)
+            : mix(vec3(1.0, 0.0, 1.0), vec3(0.0, 0.94, 1.0), (t - 0.666) * 3.0);
+}
+
+vec3 vmarch(in vec3 ro, in vec3 rd, in float j, in vec3 orig)
+{
+    vec3 p = ro;
+    vec2 r = vec2(0.);
+    vec3 sum = vec3(0.);
+    for( int i=0; i<VOLUMETRIC_STEPS; i++ )
+    {
+        r = map(p,j);
+        p += rd*.03;
+        float lp = length(p);
+
+        vec3 col = brandPalette(r.y * 0.5 + j * 0.1) * 0.85 + 0.4;
+        col.rgb *= smoothstep(.0,.015,-r.x);
+        col *= smoothstep(0.04,.2,abs(lp-1.1));
+        col *= smoothstep(0.1,.34,lp);
+        sum += abs(col)*5. * (1.2-noise(lp*2.+j*13.+u_time*5.5)*1.1) / (log(distance(p,orig)-2.)+.75);
+    }
+    return sum;
+}
+
+vec2 iSphere2(in vec3 ro, in vec3 rd)
+{
+    vec3 oc = ro;
+    float b = dot(oc, rd);
+    float c = dot(oc,oc) - 1.;
+    float h = b*b - c;
+    if(h <0.0) return vec2(-1.);
+    else return vec2((-b - sqrt(h)), (-b + sqrt(h)));
+}
+
+void main()
+{
+    float tm = u_time*1.1;
+    vec2 p = gl_FragCoord.xy/u_res.xy-0.5;
+    p.x*=u_res.x/u_res.y;
+
+    // CC-driven camera rotation (replaces iMouse)
+    vec2 um = vec2(u_cc1 - 0.5, u_cc2 - 0.5);
+
+    vec3 ro = vec3(0.,0.,5.);
+    vec3 rd = normalize(vec3(p*.7,-1.5));
+    mat2 mx = mm2(tm*.4+um.x*6.);
+    mat2 my = mm2(tm*0.3+um.y*6.);
+    ro.xz *= mx;rd.xz *= mx;
+    ro.xy *= my;rd.xy *= my;
+
+    vec3 bro = ro;
+    vec3 brd = rd;
+
+    float energy = (u_cc1 + u_cc2 + u_cc3) / 3.0;
+    vec3 col = vec3(0.005,0.,0.01);
+
+    for (int ji = 1; ji < 14; ji++)
+    {
+        float j = float(ji);
+        ro = bro;
+        rd = brd;
+        mat2 mm = mm2((tm*0.1+((j+1.)*5.1))*j*0.25);
+        ro.xy *= mm;rd.xy *= mm;
+        ro.xz *= mm;rd.xz *= mm;
+        float rz = march(ro,rd,2.5,FAR,j);
+        if ( rz >= FAR)continue;
+        vec3 pos = ro+rz*rd;
+        col = max(col,vmarch(pos,rd,j, bro));
+    }
+
+    ro = bro;
+    rd = brd;
+    vec2 sph = iSphere2(ro,rd);
+
+    if (sph.x > 0.)
+    {
+        vec3 pos = ro+rd*sph.x;
+        vec3 pos2 = ro+rd*sph.y;
+        vec3 rf = reflect( rd, pos );
+        vec3 rf2 = reflect( rd, pos2 );
+        float nz = (-log(abs(flow(rf*1.2,tm)-.01)));
+        float nz2 = (-log(abs(flow(rf2*1.2,-tm)-.01)));
+        // Brand-colored sphere reflections
+        col += (0.1*nz*nz* vec3(0.0,0.47,0.5) + 0.05*nz2*nz2*vec3(0.5,0.0,0.5))*0.8;
+    }
+
+    // CC3 controls overall glow intensity
+    col *= 1.0 + u_cc3 * 0.6;
+    col *= 0.5 + energy * 0.8;
+
+    fragColor = vec4(col*1.3, 1.0);
+}
+</script>
+
+<!-- Shader 4: Spiral Morph (based on Shadertoy spiral math) -->
+<script id="fs-reaction" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform float u_time;
+uniform float u_cc1, u_cc2, u_cc3;
+uniform float u_bpm;
+uniform vec2 u_res;
+out vec4 fragColor;
+
+#define PI 3.14159265358979
+#define TAU 6.283185307179586
+
+vec3 brandPalette(float t) {
+    t = fract(t);
+    return t < 0.333
+        ? mix(vec3(0.0, 0.94, 1.0), vec3(0.94, 1.0, 0.0), t * 3.0)
+        : t < 0.666
+            ? mix(vec3(0.94, 1.0, 0.0), vec3(1.0, 0.0, 1.0), (t - 0.333) * 3.0)
+            : mix(vec3(1.0, 0.0, 1.0), vec3(0.0, 0.94, 1.0), (t - 0.666) * 3.0);
+}
+
+void main()
+{
+    vec3 c = vec3(0.0);
+
+    // CC1 drives spiral morph type (replaces mouse arc)
+    float t = -0.54 + (u_time * TAU) / 7200.0 + u_cc1 * PI * 0.05;
+    float n = (cos(t) > 0.0) ? sin(t) : 1.0 / sin(t);
+    float e = n * 2.0;
+    float z = clamp(pow(50.0, n), 1e-16, 1e+18);
+
+    vec2 uv = (gl_FragCoord.xy - 0.5 * u_res) / u_res.y * 2.0;
+    vec2 u = uv * z;
+
+    float ro = -PI / 2.0;
+    // CC2 modulates counter-rotation speed
+    float cr = u_time * TAU / (10.0 - u_cc2 * 4.0);
+    float a = atan(u.y, u.x) - ro;
+    float i = a / TAU;
+    float r = exp(log(max(length(u), 1e-10)) / e);
+    float sc = ceil(r - i);
+    float s = pow(sc + i, 2.0);
+    float vd = cos((sc * TAU + a) / n);
+    float ts = cr + s / n * TAU;
+
+    c += sin(ts / 2.0);
+    c *= cos(ts);
+    c *= pow(abs(sin((r - i) * PI)), abs(e) + 3.0);
+    c *= 0.2 + abs(vd);
+    c = min(c, pow(max(length(u) / z, 1e-10), -1.0 / n));
+
+    // Brand palette: cyan / yellow / magenta
+    vec3 rgb = brandPalette((vd + 1.0) * 0.5 + abs(sin(t)) * 0.3);
+    c += (c * 2.0) - (rgb * 0.5);
+
+    // CC3 controls overall brightness
+    c *= 0.7 + u_cc3 * 0.6;
+
+    fragColor = vec4(c, 1.0);
+}
+</script>
+
+<!-- Shader 5: Kishimisu Fractal Palette (Shadertoy mtyGWy) -->
+<script id="fs-kishimisu" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform float u_time;
+uniform float u_cc1, u_cc2, u_cc3;
+uniform float u_bpm;
+uniform vec2 u_res;
+out vec4 fragColor;
+
+// Brand palette: cyan → yellow → magenta (cyclic)
+vec3 brandPalette(float t) {
+    vec3 cyan    = vec3(0.0, 0.94, 1.0);
+    vec3 yellow  = vec3(0.94, 1.0, 0.0);
+    vec3 magenta = vec3(1.0, 0.0, 1.0);
+    float ft = fract(t);
+    if (ft < 0.333) return mix(cyan, yellow, ft * 3.0);
+    if (ft < 0.666) return mix(yellow, magenta, (ft - 0.333) * 3.0);
+    return mix(magenta, cyan, (ft - 0.666) * 3.0);
+}
+
+void main() {
+    vec2 uv = (gl_FragCoord.xy * 2.0 - u_res) / u_res.y;
+    vec2 uv0 = uv;
+    float t = u_time * 0.01;
+    vec3 finalColor = vec3(0.0);
+
+    for (float i = 0.0; i < 4.0; i++) {
+        // CC1: fractal density (subdivision 1.3–2.3)
+        uv = fract(uv * (1.3 + u_cc1 * 1.0)) - 0.5;
+        float d = length(uv) * exp(-length(uv0));
+        vec3 col = brandPalette(length(uv0) + i * 0.4 + t * 0.4);
+        // CC2: wave frequency (6–18)
+        d = sin(d * (6.0 + u_cc2 * 12.0) + t) / 8.0;
+        d = abs(d);
+        // CC3: brightness (glow intensity 0.8–1.8)
+        d = pow(0.01 / d, 1.2) * (0.8 + u_cc3 * 1.0);
+        finalColor += col * d;
+    }
+
+    fragColor = vec4(finalColor, 1.0);
+}
+</script>
+
+<!-- Shader 6: The Universe Within (Shadertoy lscczl by BigWings) — 3 colors -->
+<script id="fs-universe" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform float u_time;
+uniform float u_cc1, u_cc2, u_cc3;
+uniform float u_bpm;
+uniform vec2 u_res;
+out vec4 fragColor;
+
+// The Universe Within — BigWings (Shadertoy lscczl)
+// Faithful port with brandPalette + CC mapping
+
+#define S(a, b, t) smoothstep(a, b, t)
+#define NUM_LAYERS 4.
+
+// Brand palette: cyan → yellow → magenta (cyclic)
+vec3 brandPalette(float t) {
+    vec3 cyan    = vec3(0.0, 0.94, 1.0);
+    vec3 yellow  = vec3(0.94, 1.0, 0.0);
+    vec3 magenta = vec3(1.0, 0.0, 1.0);
+    float ft = fract(t);
+    if (ft < 0.333) return mix(cyan, yellow, ft * 3.0);
+    if (ft < 0.666) return mix(yellow, magenta, (ft - 0.333) * 3.0);
+    return mix(magenta, cyan, (ft - 0.666) * 3.0);
+}
+
+float N21(vec2 p) {
+    vec3 a = fract(vec3(p.xyx) * vec3(213.897, 653.453, 253.098));
+    a += dot(a, a.yzx + 79.76);
+    return fract((a.x + a.y) * a.z);
+}
+
+vec2 GetPos(vec2 id, vec2 offs, float t) {
+    float n = N21(id + offs);
+    float n1 = fract(n * 10.0);
+    float n2 = fract(n * 100.0);
+    float a = t + n;
+    return offs + vec2(sin(a * n1), cos(a * n2)) * 0.4;
+}
+
+float df_line(vec2 a, vec2 b, vec2 p) {
+    vec2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
+float line(vec2 a, vec2 b, vec2 uv) {
+    float r1 = 0.04;
+    float r2 = 0.01;
+    float d = df_line(a, b, uv);
+    float d2 = length(a - b);
+    float fade = S(1.5, 0.5, d2);
+    fade += S(0.05, 0.02, abs(d2 - 0.75));
+    return S(r1, r2, d) * fade;
+}
+
+float NetLayer(vec2 st, float n, float t) {
+    vec2 id = floor(st) + n;
+    st = fract(st) - 0.5;
+
+    vec2 p[9];
+    int i = 0;
+    for (float y = -1.0; y <= 1.0; y++) {
+        for (float x = -1.0; x <= 1.0; x++) {
+            p[i++] = GetPos(id, vec2(x, y), t);
+        }
+    }
+
+    float m = 0.0;
+    float sparkle = 0.0;
+
+    for (int i = 0; i < 9; i++) {
+        m += line(p[4], p[i], st);
+        float d = length(st - p[i]);
+        float s = (0.005 / (d * d));
+        s *= S(1.0, 0.7, d);
+        float pulse = sin((fract(p[i].x) + fract(p[i].y) + t) * 5.0) * 0.4 + 0.6;
+        pulse = pow(pulse, 20.0);
+        s *= pulse;
+        sparkle += s;
+    }
+
+    m += line(p[1], p[3], st);
+    m += line(p[1], p[5], st);
+    m += line(p[7], p[5], st);
+    m += line(p[7], p[3], st);
+
+    float sPhase = (sin(t + n) + sin(t * 0.1)) * 0.25 + 0.5;
+    sPhase += pow(sin(t * 0.1) * 0.5 + 0.5, 50.0) * 5.0;
+    m += sparkle * sPhase;
+
+    return m;
+}
+
+void main() {
+    vec2 uv = (gl_FragCoord.xy - u_res.xy * 0.5) / u_res.y;
+    // CC1/CC2 replace iMouse for 3D parallax (pronounced)
+    vec2 M = vec2(u_cc1 - 0.5, u_cc2 - 0.5) * 4.0;
+
+    float t = u_time * 0.25;
+
+    float s = sin(t);
+    float c = cos(t);
+    mat2 rot = mat2(c, -s, s, c);
+    vec2 st = uv * rot;
+    M *= rot * 2.0;
+
+    float m = 0.0;
+    for (float i = 0.0; i < 1.0; i += 1.0 / NUM_LAYERS) {
+        float z = fract(t + i);
+        float size = mix(15.0, 1.0, z);
+        float fade = S(0.0, 0.6, z) * S(1.0, 0.8, z);
+        m += fade * NetLayer(st * size - M * z, i, u_time);
+    }
+
+    // Brand palette color based on time
+    vec3 baseCol = brandPalette(t * 0.3);
+    vec3 col = baseCol * m;
+
+    // CC3: glow from bottom
+    float glow = -uv.y * u_cc3 * 5.0;
+    col += baseCol * glow;
+
+    // Vignette
+    col *= 1.0 - dot(uv, uv);
+
+    fragColor = vec4(col, 1.0);
+}
+</script>
+
+<!-- Shader 7: Neon Doodle Fuzz (Shadertoy WfccRN) — faithful port -->
+<script id="fs-neondoodle" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform float u_time;
+uniform float u_cc1, u_cc2, u_cc3;
+uniform float u_bpm;
+uniform vec2 u_res;
+out vec4 fragColor;
+
+// Neon Doodle Fuzz — Shadertoy WfccRN (faithful port)
+// 3 tubes at 120° apart, each CC controls its tube's glow
+
+void main() {
+    vec2 uv = gl_FragCoord.xy;
+    float t = u_time;
+
+    uv = (uv + uv - u_res.xy) / u_res.y;
+
+    vec3 D = normalize(vec3(uv, 1.0));
+    vec4 o = vec4(0.0);
+    float d = 0.0;
+
+    // Brand colors for 3 tubes
+    vec3 cCyan    = vec3(0.0, 5.6, 6.0);
+    vec3 cMagenta = vec3(6.0, 0.0, 6.0);
+    vec3 cYellow  = vec3(2.8, 3.0, 0.0);
+
+    // CC1/CC2/CC3 control each tube's intensity (quadratic fade, 0 = invisible)
+    float int1 = u_cc1 * u_cc1;     // intensity 0–1.0 (quadratic)
+    float int2 = u_cc2 * u_cc2;
+    float int3 = u_cc3 * u_cc3;
+
+    // 3 tube phases at 120° apart
+    float ph1 = 0.0;
+    float ph2 = 2.094;   // 2π/3
+    float ph3 = 4.189;   // 4π/3
+
+    for (int i = 0; i < 64; i++) {
+        vec3 p = D * d;
+        vec3 q = p;
+
+        p.z += t * 4.0;
+
+        // 3 tubes at 120° separation, fixed glow radius
+        float a = 0.03 + abs(length(p.xy - sin(cos(p.z) / 3.0 + vec2(ph1, ph1 + 1.57)) * 3.0) - 0.1);
+        float b = 0.03 + abs(length(p.xy - sin(cos(p.z) / 3.0 + vec2(ph2, ph2 + 1.57)) * 3.0) - 0.1);
+        float c = 0.03 + abs(length(p.xy - sin(cos(p.z) / 3.0 + vec2(ph3, ph3 + 1.57)) * 3.0) - 0.1);
+        float e = min(a, min(b, c));
+
+        p.xy *= mat2(cos(0.1 * p.z + 0.1 * t + vec4(0.0, 33.0, 11.0, 0.0)));
+
+        q.xz = cos(q.xz);
+        p.z = cos(p.z);
+        float s = 1.0;
+        for (int j = 0; j < 3; j++) {
+            s += 1.0;
+            q += sin(0.6 * t + p.zxy);
+            p += sin(t + t + p.yzx * s) * 0.4;
+        }
+
+        float sd = min(0.5 * e,
+            0.1 + abs(min(length(p + 3.0 * sin(p.z * 0.5)) - 3.0, length(q - 2.0 * sin(p.z * 0.4)) - 4.0)) * 0.2);
+        d += sd;
+
+        o.rgb += 1e1 * int1 * cCyan / a + 1e1 * int2 * cYellow / b + 1e1 * int3 * cMagenta / c + 0.5 / sd;
+    }
+
+    o = tanh(o * o / 1e7 + dot(uv, uv) * 0.1);
+    fragColor = vec4(o.rgb, 1.0);
+}
+</script>
+
+<!-- Shader 8: Kaleidoscope Tunnel (Shadertoy WsSGWG by kaneta) -->
+<script id="fs-kaleidoscope" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform float u_time;
+uniform float u_cc1, u_cc2, u_cc3;
+uniform float u_bpm;
+uniform vec2 u_res;
+out vec4 fragColor;
+
+#define PI 3.141592654
+
+mat2 rot(float x) {
+    return mat2(cos(x), sin(x), -sin(x), cos(x));
+}
+
+vec2 foldRotate(vec2 p, float s) {
+    float a = PI / s - atan(p.x, p.y);
+    float n = PI * 2.0 / s;
+    a = floor(a / n) * n;
+    p *= rot(a);
+    return p;
+}
+
+float sdRect(vec2 p, vec2 b) {
+    vec2 d = abs(p) - b;
+    return min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
+}
+
+float tex(vec2 p, float z, float segments, float foldOff) {
+    p = foldRotate(p, segments);
+    vec2 q = (fract(p / 10.0) - 0.5) * 10.0;
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 2; j++) {
+            q = abs(q) - foldOff;
+            q *= rot(PI * 0.25);
+        }
+        q = abs(q) - vec2(1.0, 1.5);
+        q *= rot(PI * 0.25 * z);
+        q = foldRotate(q, 3.0);
+    }
+    float d = sdRect(q, vec2(1.0, 1.0));
+    float f = 1.0 / (1.0 + abs(d));
+    return smoothstep(0.9, 1.0, f);
+}
+
+vec2 hash22(vec2 p) {
+    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+    return fract(sin(p) * 43758.5453) * 2.0 - 1.0;
+}
+
+float Bokeh(vec2 p, vec2 sp, float size, float mi, float blur) {
+    float d = length(p - sp);
+    float c = smoothstep(size, size * (1.0 - blur), d);
+    c *= mix(mi, 1.0, smoothstep(size * 0.8, size, d));
+    return c;
+}
+
+float dirt(vec2 uv, float n) {
+    vec2 p = fract(uv * n);
+    vec2 st = (floor(uv * n) + 0.5) / n;
+    vec2 rnd = hash22(st);
+    return Bokeh(p, vec2(0.5) + vec2(0.2) * rnd, 0.05, abs(rnd.y * 0.4) + 0.3, 0.25 + rnd.x * rnd.y * 0.2);
+}
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / u_res;
+    uv = uv * 2.0 - 1.0;
+    uv.x *= u_res.x / u_res.y;
+    uv *= 2.0;
+
+    float energy = (u_cc1 + u_cc2 + u_cc3) / 3.0;
+    vec3 col = vec3(0.0);
+    float time = u_time * 0.5;
+
+    // CC1: kaleidoscope segments (4–12 mirrors)
+    float segments = 4.0 + u_cc1 * 8.0;
+    // CC2: twist angle multiplier (1–6)
+    float twist = 1.0 + u_cc2 * 5.0;
+    // CC3: fold offset (0.1–0.5)
+    float foldOff = 0.1 + u_cc3 * 0.4;
+
+    // Brand colors
+    vec3 cCyan    = vec3(0.0, 0.94, 1.0);
+    vec3 cYellow  = vec3(0.94, 1.0, 0.0);
+    vec3 cMagenta = vec3(1.0, 0.0, 1.0);
+
+    for (int i = 0; i < 6; i++) {
+        float ii = float(6 - i);
+        float t;
+        t = ii * 3.0 - mod(time - 2.25, 3.0);
+        col = mix(col, vec3((6.0 * 3.0 - t) / (6.0 * 3.0)) * cCyan * (0.5 + u_cc1),
+                  dirt(mod(uv * max(0.0, t) * 0.1 + vec2(0.2, -0.2) * time, 1.2), 3.5));
+        t = ii * 3.0 - mod(time + 1.5, 3.0);
+        col = mix(col, vec3((6.0 * 3.0 - t) / (6.0 * 3.0)) * cYellow * (0.5 + u_cc2),
+                  tex(uv * max(0.0, t), twist, segments, foldOff));
+        t = ii * 3.0 - mod(time - 0.75, 3.0);
+        col = mix(col, vec3((6.0 * 3.0 - t) / (6.0 * 3.0)) * cMagenta * (0.5 + u_cc3),
+                  dirt(mod(uv * max(0.0, t) * 0.1 + vec2(-0.2) * time, 1.2), 3.5));
+        t = ii * 3.0 - mod(time, 3.0);
+        float r = length(uv * 2.0 * max(0.0, t));
+        float rr = smoothstep(-24.0, 0.0, r - mod(time * 30.0, 90.0)) - smoothstep(0.0 - 10.0, 0.0, r - mod(time * 30.0, 90.0));
+        col = mix(col, mix(vec3((6.0 * 3.0 - t) / (6.0 * 3.0)),
+                  (cCyan * u_cc1 + cYellow * u_cc2 + cMagenta * u_cc3) * 1.5, rr),
+                  tex(uv * 2.0 * max(0.0, t), 0.27 + 2.0 * rr, segments, foldOff));
+    }
+
+    fragColor = vec4(col, 1.0);
+}
+</script>
+
+<!-- Shader 9: Ribbon Assault (Shadertoy MdBGDK by Dave_Hoskins) -->
+<!-- Shader 10: Zippy Zaps (Shadertoy XXyGzh by SnoopethDuckDuck) — neon bursts -->
+<script id="fs-zippyzaps" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform float u_time;
+uniform float u_cc1, u_cc2, u_cc3;
+uniform float u_bpm;
+uniform vec2 u_res;
+out vec4 fragColor;
+
+vec2 stanh(vec2 a) {
+    return tanh(clamp(a, -40.0, 40.0));
+}
+
+void main() {
+    vec2 v = u_res;
+    vec2 FC = gl_FragCoord.xy;
+    vec2 u = 0.2 * (FC + FC - v) / v.y;
+    float t = u_time * 0.4;
+
+    vec4 z = vec4(1.0, 2.0, 3.0, 0.0);
+    vec4 o = z;
+
+    for (float a = 0.5, i = 0.0; i < 19.0; i += 1.0) {
+        o += (1.0 + cos(z + t))
+           / length((1.0 + i * dot(v, v))
+                    * sin(1.5 * u / (0.5 - dot(u, u)) - 9.0 * u.yx + t));
+
+        float ti = t + 1.0;
+        v = cos(ti - 7.0 * u * pow(a += 0.03, i)) - 5.0 * u;
+        u *= mat2(cos(i + 0.02 * t - z.wxzw * 11.0));
+        u += stanh(40.0 * dot(u, u) * cos(1e2 * u.yx + t)) / 2e2
+           + 0.2 * a * u
+           + cos(4.0 / exp(dot(o, o) / 1e2) + t) / 3e2;
+    }
+
+    o = 25.6 / (min(o, 13.0) + 164.0 / o) - dot(u, u) / 250.0;
+
+    // Brand palette driven by CCs, mapped onto natural luminance
+    vec3 cCyan    = vec3(0.0, 0.94, 1.0);
+    vec3 cYellow  = vec3(0.94, 1.0, 0.0);
+    vec3 cMagenta = vec3(1.0, 0.0, 1.0);
+
+    float lum = dot(o.rgb, vec3(0.333));
+    vec3 brand = lum * (u_cc1 * cCyan + u_cc2 * cYellow + u_cc3 * cMagenta);
+    float ccMix = max(u_cc1, max(u_cc2, u_cc3));
+    vec3 col = mix(o.rgb, brand, ccMix);
+
+    fragColor = vec4(col * 0.6, 1.0);
+}
+</script>
+
+<!-- Shader 11: Electro Lightning (Shadertoy 4scGWj by sqrt_1) — 3 lines -->
+<script id="fs-electro" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform float u_time;
+uniform float u_cc1, u_cc2, u_cc3;
+uniform float u_bpm;
+uniform vec2 u_res;
+out vec4 fragColor;
+
+vec3 random3(vec3 c) {
+    float j = 4096.0 * sin(dot(c, vec3(17.0, 59.4, 15.0)));
+    vec3 r;
+    r.z = fract(512.0 * j);
+    j *= 0.125;
+    r.x = fract(512.0 * j);
+    j *= 0.125;
+    r.y = fract(512.0 * j);
+    return r - 0.5;
+}
+
+const float F3 = 0.3333333;
+const float G3 = 0.1666667;
+
+float simplex3d(vec3 p) {
+    vec3 s = floor(p + dot(p, vec3(F3)));
+    vec3 x = p - s + dot(s, vec3(G3));
+    vec3 e = step(vec3(0.0), x - x.yzx);
+    vec3 i1 = e * (1.0 - e.zxy);
+    vec3 i2 = 1.0 - e.zxy * (1.0 - e);
+    vec3 x1 = x - i1 + G3;
+    vec3 x2 = x - i2 + 2.0 * G3;
+    vec3 x3 = x - 1.0 + 3.0 * G3;
+    vec4 w, d;
+    w.x = dot(x, x); w.y = dot(x1, x1); w.z = dot(x2, x2); w.w = dot(x3, x3);
+    w = max(0.6 - w, 0.0);
+    d.x = dot(random3(s), x);
+    d.y = dot(random3(s + i1), x1);
+    d.z = dot(random3(s + i2), x2);
+    d.w = dot(random3(s + 1.0), x3);
+    w *= w; w *= w; d *= w;
+    return dot(d, vec4(52.0));
+}
+
+float noise(vec3 m) {
+    return 0.5333333 * simplex3d(m)
+         + 0.2666667 * simplex3d(2.0 * m)
+         + 0.1333333 * simplex3d(4.0 * m)
+         + 0.0666667 * simplex3d(8.0 * m);
+}
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / u_res * 2.0 - 1.0;
+    vec2 p = gl_FragCoord.xy / u_res.x;
+    float t = u_time * 0.3;
+    vec3 col = vec3(0.0);
+
+    // 3 lightning bolts, each driven by one CC (floor at 0.1 so never fully off)
+    for (float line = 0.0; line < 3.0; line++) {
+        float ccRaw = line == 0.0 ? u_cc1 : (line == 1.0 ? u_cc2 : u_cc3);
+        float cc = 0.1 + ccRaw * 0.9;
+        vec3 lineColor = line == 0.0 ? vec3(0.3, 1.88, 2.0) :
+                         (line == 1.0 ? vec3(1.88, 2.0, 0.3) : vec3(2.0, 0.3, 2.0));
+
+        float yOff = (line - 1.0) * 0.25 * (1.0 + cc);
+        vec3 p3 = vec3(p, t * 0.4 + line * 5.0);
+        float intensity = noise(p3 * 12.0 + 12.0);
+        float tShape = clamp((uv.x * -uv.x * 0.16) + 0.15, 0.0, 1.0);
+        float y = abs(intensity * -tShape + (uv.y - yOff));
+        float g = pow(y, 0.2);
+        vec3 c = lineColor * cc;
+        c = c * -g + c;
+        c = c * c;
+        c = c * c;
+        col += c;
+    }
+
+    fragColor = vec4(col, 1.0);
+}
+</script>
+
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+// JavaScript — BioMusic Calibration UI
+// ═══════════════════════════════════════════════════════════════
+
+const CHANNEL_COLORS = ['#00f0ff', '#f0ff00', '#ff00ff'];
+const CHANNEL_COLORS_RGB = [[0,240,255], [240,255,0], [255,0,255]];
+const THRESH_COLORS = { a: '#22ff88', b: '#00ccff', c: '#ff9900', d: '#ff2255' };
+const WAVEFORM_SECONDS = 10;
+let globalMax = 1023;  // auto-expands when Arduino sends values above this
+let maxLocked = false; // true when user has set a manual max override
+
+// ─── State ────────────────────────────────────────────────────
+let ws = null;
+let channels = [];
+let shaderPanels = { left: null, right: null };
+let soloChannel = null;  // null = normal view, 0/1/2 = that channel is solo
+
+const SHADER_LIST = [
+  'metaballs', 'plasma', 'nebula', 'reaction',
+  'kishimisu', 'universe', 'neondoodle', 'kaleidoscope',
+  'zippyzaps', 'electro'
+];
+let shaderSelection = { left: 0, right: 1 };
+
+// ─── Max override helpers ─────────────────────────────────────
+function setGlobalMax(newMax) {
+  globalMax = newMax;
+  for (let i = 0; i < 3; i++) {
+    for (const p of ['a', 'b', 'c', 'd']) {
+      document.getElementById(`sl-${p}-${i}`).max = globalMax;
+    }
+  }
+}
+
+function onMaxOverrideInput() {
+  const input = document.getElementById('max-override-input');
+  const raw = input.value.trim();
+  const parsed = parseInt(raw);
+
+  if (raw === '' || isNaN(parsed) || parsed <= 0) {
+    maxLocked = false;
+    sendMaxOverride(null);
+  } else {
+    maxLocked = true;
+    setGlobalMax(parsed);
+    sendMaxOverride(parsed);
+  }
+}
+
+function resetMaxOverride() {
+  const input = document.getElementById('max-override-input');
+  input.value = '1024';
+  onMaxOverrideInput();
+}
+
+function sendMaxOverride(value) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'update_max_override', value: value }));
+  }
+}
+
+// ─── Channel data model ──────────────────────────────────────
+function createChannel(index) {
+  return {
+    index,
+    name: `Channel ${index + 1}`,
+    color: CHANNEL_COLORS[index],
+    colorRgb: CHANNEL_COLORS_RGB[index],
+    raw: 0,
+    cc: 0,
+    cal: { a: 100, b: 400, c: 500, d: 900 },
+    waveformData: [],  // circular buffer of raw values
+    vuData: [],         // circular buffer of CC values
+  };
+}
+
+// ─── Build DOM ────────────────────────────────────────────────
+function buildChannels() {
+  const center = document.getElementById('center');
+  center.innerHTML = '';
+
+  for (let i = 0; i < 3; i++) {
+    channels[i] = createChannel(i);
+    const ch = channels[i];
+
+    const div = document.createElement('div');
+    div.className = 'channel';
+    div.id = `ch-${i}`;
+    div.innerHTML = `
+      <div class="ch-header">
+        <span class="ch-name" style="color:${ch.color}" id="ch-name-${i}">${ch.name}</span>
+        <span class="ch-zone zone-idle" id="ch-zone-${i}">IDLE</span>
+        <button class="btn-expand" id="expand-btn-${i}" onclick="toggleSolo(${i})" title="Focus channel">⛶</button>
+      </div>
+      <div class="ch-waveform" id="ch-wf-wrap-${i}">
+        <canvas id="ch-wf-${i}"></canvas>
+      </div>
+      <div class="ch-vu">
+        <div class="vu-canvas"><canvas id="ch-vu-${i}"></canvas></div>
+        <div class="vu-value" style="color:${ch.color}" id="ch-cc-${i}">0</div>
+      </div>
+      <div class="ch-cc-bar">
+        <div class="cc-fill" id="ch-cc-fill-${i}" style="width:0%;background:${ch.color};box-shadow:0 0 8px ${ch.color}"></div>
+      </div>
+      <div class="ch-sliders">
+        <div class="slider-group slider-a">
+          <span class="slider-label" style="color:${THRESH_COLORS.a}">A</span>
+          <input type="range" min="0" max="${globalMax}" value="${ch.cal.a}" id="sl-a-${i}" data-ch="${i}" data-param="a">
+          <span class="slider-value" id="sv-a-${i}">${ch.cal.a}</span>
+        </div>
+        <div class="slider-group slider-b">
+          <span class="slider-label" style="color:${THRESH_COLORS.b}">B</span>
+          <input type="range" min="0" max="${globalMax}" value="${ch.cal.b}" id="sl-b-${i}" data-ch="${i}" data-param="b">
+          <span class="slider-value" id="sv-b-${i}">${ch.cal.b}</span>
+        </div>
+        <div class="slider-group slider-c">
+          <span class="slider-label" style="color:${THRESH_COLORS.c}">C</span>
+          <input type="range" min="0" max="${globalMax}" value="${ch.cal.c}" id="sl-c-${i}" data-ch="${i}" data-param="c">
+          <span class="slider-value" id="sv-c-${i}">${ch.cal.c}</span>
+        </div>
+        <div class="slider-group slider-d">
+          <span class="slider-label" style="color:${THRESH_COLORS.d}">D</span>
+          <input type="range" min="0" max="${globalMax}" value="${ch.cal.d}" id="sl-d-${i}" data-ch="${i}" data-param="d">
+          <span class="slider-value" id="sv-d-${i}">${ch.cal.d}</span>
+        </div>
+      </div>
+    `;
+    center.appendChild(div);
+  }
+
+  // Attach slider listeners
+  document.querySelectorAll('input[type="range"]').forEach(input => {
+    input.addEventListener('input', onSliderChange);
+  });
+}
+
+// ─── Slider logic ─────────────────────────────────────────────
+function onSliderChange(e) {
+  const chIdx = parseInt(e.target.dataset.ch);
+  const param = e.target.dataset.param;
+  let val = parseInt(e.target.value);
+  const ch = channels[chIdx];
+
+  // Enforce a < b < c < d
+  ch.cal[param] = val;
+  if (ch.cal.a >= ch.cal.b) {
+    if (param === 'a') ch.cal.b = ch.cal.a + 1;
+    else ch.cal.a = ch.cal.b - 1;
+  }
+  if (ch.cal.b >= ch.cal.c) {
+    if (param === 'b') ch.cal.c = ch.cal.b + 1;
+    else ch.cal.b = ch.cal.c - 1;
+  }
+  if (ch.cal.c >= ch.cal.d) {
+    if (param === 'c') ch.cal.d = ch.cal.c + 1;
+    else ch.cal.c = ch.cal.d - 1;
+  }
+
+  // Clamp all to 0–globalMax
+  ch.cal.a = Math.max(0, Math.min(globalMax - 3, ch.cal.a));
+  ch.cal.b = Math.max(ch.cal.a + 1, Math.min(globalMax - 2, ch.cal.b));
+  ch.cal.c = Math.max(ch.cal.b + 1, Math.min(globalMax - 1, ch.cal.c));
+  ch.cal.d = Math.max(ch.cal.c + 1, Math.min(globalMax, ch.cal.d));
+
+  // Update all sliders + labels for this channel
+  for (const p of ['a', 'b', 'c', 'd']) {
+    document.getElementById(`sl-${p}-${chIdx}`).value = ch.cal[p];
+    document.getElementById(`sv-${p}-${chIdx}`).textContent = ch.cal[p];
+  }
+
+  // Send to server
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({
+      type: 'update_threshold',
+      channel: chIdx,
+      ...ch.cal,
+    }));
+  }
+}
+
+// ─── Zone detection ───────────────────────────────────────────
+function getZone(raw, cal) {
+  if (raw < cal.a) return 'idle';
+  if (raw < cal.b) return 'proximity';
+  if (raw < cal.c) return 'deadzone';
+  if (raw < cal.d) return 'touch';
+  return 'saturated';
+}
+
+function updateZoneDisplay(chIdx) {
+  const ch = channels[chIdx];
+  const zone = getZone(ch.raw, ch.cal);
+  const el = document.getElementById(`ch-zone-${chIdx}`);
+  el.textContent = zone.toUpperCase().replace('DEADZONE', 'DEAD ZONE');
+  el.className = `ch-zone zone-${zone}`;
+}
+
+// ─── Waveform rendering ──────────────────────────────────────
+function drawWaveform(chIdx) {
+  const ch = channels[chIdx];
+  const canvas = document.getElementById(`ch-wf-${chIdx}`);
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const W = rect.width;
+  const H = rect.height;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Zone color fills
+  const zones = [
+    { y1: 0,        y2: ch.cal.a,  color: 'rgba(255,255,255,0.02)' },
+    { y1: ch.cal.a, y2: ch.cal.b,  color: 'rgba(34,255,136,0.06)'  },
+    { y1: ch.cal.b, y2: ch.cal.c,  color: 'rgba(255,255,255,0.02)' },
+    { y1: ch.cal.c, y2: ch.cal.d,  color: 'rgba(255,34,85,0.06)'   },
+    { y1: ch.cal.d, y2: globalMax, color: 'rgba(255,255,255,0.02)' },
+  ];
+
+  for (const z of zones) {
+    const top = H - (z.y2 / globalMax) * H;
+    const bot = H - (z.y1 / globalMax) * H;
+    ctx.fillStyle = z.color;
+    ctx.fillRect(0, top, W, bot - top);
+  }
+
+  // Threshold lines
+  const drawThreshLine = (val, color, label) => {
+    const y = H - (val / globalMax) * H;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = color;
+    ctx.font = '10px monospace';
+    ctx.fillText(`${label}=${val}`, 4, y - 3);
+  };
+
+  drawThreshLine(ch.cal.a, THRESH_COLORS.a, 'a');
+  drawThreshLine(ch.cal.b, THRESH_COLORS.b, 'b');
+  drawThreshLine(ch.cal.c, THRESH_COLORS.c, 'c');
+  drawThreshLine(ch.cal.d, THRESH_COLORS.d, 'd');
+
+  // Signal line
+  const data = ch.waveformData;
+  if (data.length < 2) return;
+
+  ctx.strokeStyle = ch.color;
+  ctx.lineWidth = 1.5;
+  ctx.shadowColor = ch.color;
+  ctx.shadowBlur = 6;
+  ctx.beginPath();
+  const step = W / (data.length - 1);
+  for (let i = 0; i < data.length; i++) {
+    const x = i * step;
+    const y = H - (data[i] / globalMax) * H;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+}
+
+// ─── Waveform draggable thresholds ────────────────────────────
+function setupWaveformDrag() {
+  for (let i = 0; i < 3; i++) {
+    const canvas = document.getElementById(`ch-wf-${i}`);
+    let dragging = null; // 'a', 'b', 'c', 'd' or null
+
+    canvas.addEventListener('mousedown', (e) => {
+      const ch = channels[i];
+      const rect = canvas.getBoundingClientRect();
+      const H = rect.height;
+      const mouseY = e.clientY - rect.top;
+      const rawVal = (1 - mouseY / H) * globalMax;
+
+      // Find closest threshold
+      const thresholds = { a: ch.cal.a, b: ch.cal.b, c: ch.cal.c, d: ch.cal.d };
+      let closest = null;
+      let minDist = Infinity;
+      for (const [key, val] of Object.entries(thresholds)) {
+        const dist = Math.abs(rawVal - val);
+        if (dist < minDist && dist < globalMax * 0.05) {
+          minDist = dist;
+          closest = key;
+        }
+      }
+      dragging = closest;
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const ch = channels[i];
+      const rect = canvas.getBoundingClientRect();
+      const H = rect.height;
+      const mouseY = e.clientY - rect.top;
+      const rawVal = Math.round(Math.max(0, Math.min(globalMax, (1 - mouseY / H) * globalMax)));
+
+      ch.cal[dragging] = rawVal;
+      // Trigger constraint enforcement via slider handler
+      const slider = document.getElementById(`sl-${dragging}-${i}`);
+      slider.value = rawVal;
+      slider.dispatchEvent(new Event('input'));
+    });
+
+    canvas.addEventListener('mouseup', () => { dragging = null; });
+    canvas.addEventListener('mouseleave', () => { dragging = null; });
+  }
+}
+
+// ─── Channel solo / expand ────────────────────────────────────
+function toggleSolo(i) {
+  const center = document.getElementById('center');
+  if (soloChannel === i) {
+    // Collapse: restore normal 3-row layout
+    soloChannel = null;
+    center.style.gridTemplateRows = 'repeat(3, 1fr)';
+    for (let j = 0; j < 3; j++) {
+      document.getElementById(`ch-${j}`).classList.remove('ch-hidden');
+      document.getElementById(`expand-btn-${j}`).classList.remove('active');
+    }
+  } else {
+    // Expand: solo this channel, hide others
+    soloChannel = i;
+    center.style.gridTemplateRows = '1fr';
+    for (let j = 0; j < 3; j++) {
+      if (j !== i) {
+        document.getElementById(`ch-${j}`).classList.add('ch-hidden');
+        document.getElementById(`expand-btn-${j}`).classList.remove('active');
+      } else {
+        document.getElementById(`ch-${j}`).classList.remove('ch-hidden');
+        document.getElementById(`expand-btn-${j}`).classList.add('active');
+      }
+    }
+  }
+}
+
+// ─── VU meter rendering ──────────────────────────────────────
+const VU_MAX_BARS = 40;
+
+function drawVU(chIdx) {
+  const ch = channels[chIdx];
+  const canvas = document.getElementById(`ch-vu-${chIdx}`);
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const W = rect.width;
+  const H = rect.height;
+
+  ctx.clearRect(0, 0, W, H);
+
+  const data = ch.vuData;
+  const barH = Math.max(2, H / VU_MAX_BARS - 1);
+  const gap = 1;
+
+  for (let i = 0; i < data.length; i++) {
+    const val = data[data.length - 1 - i]; // newest at bottom
+    const barW = (val / 127) * W;
+    const y = H - (i + 1) * (barH + gap);
+    if (y < 0) break;
+
+    const [r, g, b] = ch.colorRgb;
+    const alpha = 0.3 + (val / 127) * 0.7;
+    ctx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
+    ctx.fillRect(0, y, barW, barH);
+  }
+}
+
+// ─── WebSocket ────────────────────────────────────────────────
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${proto}//${location.host}/ws`);
+
+  ws.onopen = () => {
+    document.getElementById('status').textContent = 'connected';
+    document.getElementById('status').style.color = '#22ff88';
+  };
+
+  ws.onclose = () => {
+    document.getElementById('status').textContent = 'disconnected — reconnecting...';
+    document.getElementById('status').style.color = '#ff2255';
+    setTimeout(connectWS, 2000);
+  };
+
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+
+    if (msg.type === 'state') {
+      // Update calibrations if provided
+      if (msg.calibrations) {
+        for (let i = 0; i < msg.calibrations.length && i < 3; i++) {
+          const cal = msg.calibrations[i];
+          channels[i].cal = { a: cal.a, b: cal.b, c: cal.c, d: cal.d };
+          channels[i].name = cal.name || `Channel ${i + 1}`;
+          for (const p of ['a', 'b', 'c', 'd']) {
+            document.getElementById(`sl-${p}-${i}`).value = channels[i].cal[p];
+            document.getElementById(`sv-${p}-${i}`).textContent = channels[i].cal[p];
+          }
+        }
+        // Update track names
+        if (msg.tracks) {
+          for (let i = 0; i < msg.tracks.length && i < 3; i++) {
+            document.getElementById(`ch-name-${i}`).textContent = msg.tracks[i];
+          }
+        }
+      }
+
+      // Restore max_override from server state
+      const maxInput = document.getElementById('max-override-input');
+      if (msg.max_override !== undefined && msg.max_override !== null && msg.max_override > 0) {
+        maxInput.value = msg.max_override;
+        maxLocked = true;
+        setGlobalMax(msg.max_override);
+      } else if (msg.max_override === null || msg.max_override === undefined) {
+        maxInput.value = '';
+        maxLocked = false;
+      }
+
+      // Update raw + CC values
+      if (msg.raw && msg.cc) {
+        // Auto-expand Y-axis if any raw value exceeds current max (only in dynamic mode)
+        if (!maxLocked) {
+          const newMax = Math.max(...msg.raw);
+          if (newMax > globalMax) {
+            setGlobalMax(newMax);
+          }
+        }
+
+        for (let i = 0; i < 3; i++) {
+          channels[i].raw = msg.raw[i];
+          channels[i].cc = msg.cc[i];
+
+          // Push to circular buffers
+          const maxWfPts = Math.round(WAVEFORM_SECONDS * 30); // ~30Hz updates
+          channels[i].waveformData.push(msg.raw[i]);
+          if (channels[i].waveformData.length > maxWfPts) channels[i].waveformData.shift();
+
+          channels[i].vuData.push(msg.cc[i]);
+          if (channels[i].vuData.length > VU_MAX_BARS) channels[i].vuData.shift();
+
+          // Update numeric displays
+          document.getElementById(`ch-cc-${i}`).textContent = msg.cc[i];
+          document.getElementById(`ch-cc-fill-${i}`).style.width = `${(msg.cc[i] / 127) * 100}%`;
+          updateZoneDisplay(i);
+        }
+
+        // Update shader uniforms
+        updateShaderUniforms(msg.cc);
+      }
+
+      // Update BPM
+      if (msg.bpm !== undefined) {
+        updateShaderBpm(msg.bpm);
+      }
+    }
+
+    if (msg.type === 'saved') {
+      document.getElementById('status').textContent = 'calibration saved ✓';
+      setTimeout(() => {
+        document.getElementById('status').textContent = 'connected';
+      }, 2000);
+    }
+  };
+}
+
+function sendCmd(type) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type }));
+  }
+}
+
+// ─── WebGL Shader Engine ──────────────────────────────────────
+const SHADER_SOURCES = {
+  metaballs: 'fs-metaballs',
+  plasma: 'fs-plasma',
+  nebula: 'fs-nebula',
+  reaction: 'fs-reaction',
+  kishimisu: 'fs-kishimisu',
+  universe: 'fs-universe',
+  neondoodle: 'fs-neondoodle',
+  kaleidoscope: 'fs-kaleidoscope',
+  ribbon: 'fs-ribbon',
+  zippyzaps: 'fs-zippyzaps',
+  electro: 'fs-electro',
+};
+
+function initShaderPanel(canvasId, shaderName) {
+  const canvas = document.getElementById(canvasId);
+  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
+  if (!gl) { console.warn('WebGL2 not available'); return null; }
+
+  const panel = {
+    canvas, gl,
+    program: null,
+    uniforms: {},
+    vao: null,
+    noiseTexture: null,
+    startTime: performance.now() / 1000,
+    ccValues: [0, 0, 0],
+    bpm: 130.0,
+  };
+
+  // Create 256x256 noise texture (used by Plasma Globe shader)
+  const noiseTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, noiseTex);
+  const noiseData = new Uint8Array(256 * 256 * 4);
+  for (let i = 0; i < noiseData.length; i++) noiseData[i] = Math.random() * 255 | 0;
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noiseData);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  panel.noiseTexture = noiseTex;
+
+  // Create fullscreen quad VAO
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  // Attribute location will be set after program compilation
+  panel.vao = vao;
+  panel.buf = buf;
+
+  compileShader(panel, shaderName);
+  return panel;
+}
+
+function compileShader(panel, shaderName) {
+  const { gl } = panel;
+
+  const vsSource = document.getElementById('vs-quad').textContent;
+  const fsSource = document.getElementById(SHADER_SOURCES[shaderName]).textContent;
+
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  gl.shaderSource(vs, vsSource);
+  gl.compileShader(vs);
+  if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+    console.error('VS:', gl.getShaderInfoLog(vs));
+    return;
+  }
+
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(fs, fsSource);
+  gl.compileShader(fs);
+  if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+    console.error('FS:', gl.getShaderInfoLog(fs));
+    return;
+  }
+
+  if (panel.program) gl.deleteProgram(panel.program);
+
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    console.error('Link:', gl.getProgramInfoLog(prog));
+    return;
+  }
+
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+
+  panel.program = prog;
+  panel.uniforms = {
+    u_time: gl.getUniformLocation(prog, 'u_time'),
+    u_cc1: gl.getUniformLocation(prog, 'u_cc1'),
+    u_cc2: gl.getUniformLocation(prog, 'u_cc2'),
+    u_cc3: gl.getUniformLocation(prog, 'u_cc3'),
+    u_bpm: gl.getUniformLocation(prog, 'u_bpm'),
+    u_res: gl.getUniformLocation(prog, 'u_res'),
+    u_noise: gl.getUniformLocation(prog, 'u_noise'),
+  };
+
+  // Setup attribute
+  gl.bindVertexArray(panel.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, panel.buf);
+  const loc = gl.getAttribLocation(prog, 'a_pos');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+}
+
+function renderShaderPanel(panel) {
+  const { canvas, gl } = panel;
+  if (!panel.program) return;
+
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const dpr = (window.devicePixelRatio || 1) * 0.5;
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  gl.viewport(0, 0, canvas.width, canvas.height);
+
+  gl.useProgram(panel.program);
+  gl.uniform1f(panel.uniforms.u_time, performance.now() / 1000 - panel.startTime);
+  gl.uniform1f(panel.uniforms.u_cc1, panel.ccValues[0] / 127);
+  gl.uniform1f(panel.uniforms.u_cc2, panel.ccValues[1] / 127);
+  gl.uniform1f(panel.uniforms.u_cc3, panel.ccValues[2] / 127);
+  gl.uniform1f(panel.uniforms.u_bpm, panel.bpm);
+  gl.uniform2f(panel.uniforms.u_res, canvas.width, canvas.height);
+
+  // Bind noise texture for shaders that need it (Plasma Globe)
+  if (panel.uniforms.u_noise && panel.noiseTexture) {
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, panel.noiseTexture);
+    gl.uniform1i(panel.uniforms.u_noise, 0);
+  }
+
+  gl.bindVertexArray(panel.vao);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+function updateShaderUniforms(ccValues) {
+  if (shaderPanels.left) shaderPanels.left.ccValues = [...ccValues];
+  if (shaderPanels.right) shaderPanels.right.ccValues = [...ccValues];
+}
+
+function updateShaderBpm(bpm) {
+  if (shaderPanels.left) shaderPanels.left.bpm = bpm;
+  if (shaderPanels.right) shaderPanels.right.bpm = bpm;
+}
+
+function switchShader(side, shaderIdx) {
+  const name = SHADER_LIST[shaderIdx % SHADER_LIST.length];
+  const panel = shaderPanels[side];
+  if (!panel) return;
+  compileShader(panel, name);
+  document.getElementById(`shader-${side}-label`).textContent = name;
+  shaderSelection[side] = shaderIdx % SHADER_LIST.length;
+}
+
+// ─── Render loop ──────────────────────────────────────────────
+function renderLoop() {
+  // Waveforms + VU meters
+  for (let i = 0; i < 3; i++) {
+    drawWaveform(i);
+    drawVU(i);
+  }
+
+  // Shaders
+  if (shaderPanels.left) renderShaderPanel(shaderPanels.left);
+  if (shaderPanels.right) renderShaderPanel(shaderPanels.right);
+
+  requestAnimationFrame(renderLoop);
+}
+
+// ─── Keyboard shortcuts ──────────────────────────────────────
+document.addEventListener('keydown', (e) => {
+  // F = fullscreen
+  if (e.key === 'f' || e.key === 'F') {
+    if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (e.target.tagName !== 'INPUT') {
+        goFullscreen();
+        e.preventDefault();
+      }
+    }
+  }
+
+  // 1-9 = left shader, Shift+1-9 = right shader (quick access)
+  const num = parseInt(e.key);
+  if (num >= 1 && num <= 9) {
+    if (e.shiftKey) switchShader('right', num - 1);
+    else if (e.target.tagName !== 'INPUT') switchShader('left', num - 1);
+  }
+
+  // Arrow keys: Left/Right = cycle left panel, Shift+Left/Right = cycle right panel
+  if (e.key === 'ArrowRight' && e.target.tagName !== 'INPUT') {
+    const side = e.shiftKey ? 'right' : 'left';
+    switchShader(side, (shaderSelection[side] + 1) % SHADER_LIST.length);
+    e.preventDefault();
+  }
+  if (e.key === 'ArrowLeft' && e.target.tagName !== 'INPUT') {
+    const side = e.shiftKey ? 'right' : 'left';
+    switchShader(side, (shaderSelection[side] - 1 + SHADER_LIST.length) % SHADER_LIST.length);
+    e.preventDefault();
+  }
+});
+
+function goFullscreen() {
+  if (!document.fullscreenElement) {
+    document.documentElement.requestFullscreen().catch(() => {});
+  } else {
+    document.exitFullscreen();
+  }
+}
+
+// ─── Init ─────────────────────────────────────────────────────
+window.addEventListener('load', () => {
+  buildChannels();
+  setupWaveformDrag();
+  document.getElementById('max-override-input').addEventListener('input', onMaxOverrideInput);
+
+  // Init shader panels
+  shaderPanels.left = initShaderPanel('gl-left', SHADER_LIST[0]);
+  shaderPanels.right = initShaderPanel('gl-right', SHADER_LIST[1]);
+
+  connectWS();
+  renderLoop();
+});
+</script>
+</body>
+</html>

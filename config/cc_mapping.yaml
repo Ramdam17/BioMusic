@@ -1,0 +1,40 @@
+# BioMusic — MIDI CC Mapping
+#
+# Each sensor controls one effect per track via MIDI CC messages.
+# CC numbers 20-31 are "undefined" in General MIDI, safe to use
+# without conflicting with standard controllers (volume=7, pan=10, etc.).
+#
+# In Logic Pro X:
+#   1. Select the track
+#   2. Open the plugin you want to modulate
+#   3. Click the parameter → Command+L (MIDI Learn)
+#   4. Send a CC message on the correct channel/number
+#   5. The mapping is saved with the project
+
+ambient:
+  drone:
+    midi_channel: 1      # mido channel 0
+    cc_number: 20
+    suggested_effect: "Low-pass filter cutoff"
+  texture:
+    midi_channel: 2      # mido channel 1
+    cc_number: 21
+    suggested_effect: "Reverb wet/dry mix"
+  hang:
+    midi_channel: 3      # mido channel 2
+    cc_number: 22
+    suggested_effect: "Delay feedback"
+
+techno:
+  drums:
+    midi_channel: 1      # mido channel 0
+    cc_number: 23
+    suggested_effect: "Filter cutoff"
+  bass:
+    midi_channel: 2      # mido channel 1
+    cc_number: 24
+    suggested_effect: "Filter resonance or envelope attack"
+  arp:
+    midi_channel: 3      # mido channel 2
+    cc_number: 25
+    suggested_effect: "Delay wet/dry"
