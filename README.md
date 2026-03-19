@@ -194,8 +194,7 @@ The **piecewise mapping** is scale-agnostic — it works with any sensor range (
 
 ## References
 
-- Miranda, E. R., & Wanderley, M. M. (2006). *New Digital Musical Instruments: Control and Interaction Beyond the Keyboard.* A-R Editions.
-- Perlin, K. (1985). An image synthesizer. *ACM SIGGRAPH Computer Graphics*, 19(3), 287–296.
+- Frey, J. (2016). Émersions sensorielles. *CORPS : Revue Interdisciplinaire*, 13, Le Corps du Rock et Arts immersifs. [hal-01288542](https://inria.hal.science/hal-01288542/document)
 - Arduino [CapacitiveSensor](https://github.com/PaulStoffregen/CapacitiveSensor) library by Paul Stoffregen.
 
 ## License
