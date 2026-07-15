@@ -1,17 +1,7 @@
 channels:
 - name: channel_1
   a: 22
-  b: 97
-  c: 606
-  d: 2369
-- name: channel_2
-  a: 15
-  b: 16
-  c: 647
-  d: 3304
-- name: channel_3
-  a: 10
-  b: 98
-  c: 679
-  d: 3240
+  b: 302
+  c: 865
+  d: 4096
 max_override: 4096

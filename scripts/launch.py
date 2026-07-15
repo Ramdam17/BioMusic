@@ -1,24 +1,27 @@
 #!/usr/bin/env python3
 """
-BioMusic Launcher — unified bridge from sensors (real or simulated) to Logic Pro X.
+BioMusic Launcher — unified bridge from one sensor (real or simulated) to Logic Pro X.
 
-Replaces both midi_cc_bridge.py (simulator) and arduino_cc_bridge.py (serial).
-On startup, kills any previously running BioMusic instance via PID file.
+Single-note fork: one capacitive sensor drives one MIDI note stream.
+The calibrated value (0–127) selects a scale-quantized pitch; the idle
+zone releases the note. On startup, kills any previously running
+BioMusic instance via PID file.
 
 Usage:
-    # Simulated sensors (default)
+    # Simulated sensor (default)
     python scripts/launch.py
-    python scripts/launch.py --ambiance techno --ui
+    python scripts/launch.py --ui
 
-    # Real Arduino sensors
+    # Real Arduino sensor
     python scripts/launch.py --source serial
     python scripts/launch.py --source serial --port /dev/cu.usbmodem14101
 
 In Logic Pro X:
     1. Go to Preferences → MIDI → Inputs
     2. Enable "BioMusic" as a MIDI input
-    3. On each track, set the MIDI input to "BioMusic" and the correct channel
-    4. Use Command+L (MIDI Learn) on any plugin parameter to bind it to the CC
+    3. Create a Software Instrument track, set its MIDI input to
+       "BioMusic" and the channel from config/note_mapping.yaml
+    4. Record-arm the track — notes play the instrument directly
 """
 
 from __future__ import annotations
@@ -39,7 +42,8 @@ import mido
 import yaml
 
 from biomusic.calibration import load_calibration
-from biomusic.cc_sender import CCSender
+from biomusic.note_sender import NoteSender
+from biomusic.scales import note_to_midi, scale_notes
 
 logging.basicConfig(
     level=logging.INFO,
@@ -49,7 +53,7 @@ logger = logging.getLogger(__name__)
 
 PID_FILE = Path("/tmp/biomusic.pid")
 UI_PORT = 8765
-CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "cc_mapping.yaml"
+CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "note_mapping.yaml"
 CALIBRATION_PATH = Path(__file__).resolve().parent.parent / "config" / "calibration.yaml"
 
 # ANSI colors for terminal display
@@ -162,32 +166,45 @@ def _remove_pid() -> None:
 # ── Config loading ──────────────────────────────────────────────────────
 
 
-def load_cc_config(ambiance: str) -> list[dict]:
+def load_note_config() -> dict:
     """
-    Load CC mapping for an ambiance from config/cc_mapping.yaml.
+    Load the single-track note mapping from config/note_mapping.yaml.
 
-    Parameters
-    ----------
-    ambiance : str
-        Ambiance name (e.g., 'ambient', 'techno').
+    Resolves the scale definition (root + name) into a sorted pool of
+    MIDI note numbers clipped to [note_min, note_max].
 
     Returns
     -------
-    list[dict]
-        List of dicts with keys: name, midi_channel, cc_number.
+    dict
+        Keys: name (str), midi_channel (int, 0-indexed for mido),
+        note_pool (list[int]), velocity (int).
     """
     with open(CONFIG_PATH) as f:
         config = yaml.safe_load(f)
 
-    ambiance_config = config[ambiance]
-    tracks = []
-    for name, track_cfg in ambiance_config.items():
-        tracks.append({
-            "name": name,
-            "midi_channel": track_cfg["midi_channel"] - 1,  # mido is 0-indexed
-            "cc_number": track_cfg["cc_number"],
-        })
-    return tracks
+    track_cfg = config["track"]
+    scale_cfg = track_cfg["scale"]
+
+    lo = note_to_midi(track_cfg["note_min"])
+    hi = note_to_midi(track_cfg["note_max"])
+    if lo > hi:
+        raise ValueError(f"note_min ({track_cfg['note_min']}) is above note_max ({track_cfg['note_max']})")
+
+    # Generate the scale over a wide octave span, then clip to [lo, hi]
+    all_notes = scale_notes(scale_cfg["root"], scale_cfg["name"], octave_range=(-1, 9))
+    note_pool = [n for n in all_notes if lo <= n <= hi]
+    if not note_pool:
+        raise ValueError(
+            f"No {scale_cfg['root']} {scale_cfg['name']} notes in "
+            f"[{track_cfg['note_min']}, {track_cfg['note_max']}]"
+        )
+
+    return {
+        "name": track_cfg["name"],
+        "midi_channel": track_cfg["midi_channel"] - 1,  # mido is 0-indexed
+        "note_pool": note_pool,
+        "velocity": int(track_cfg["velocity"]),
+    }
 
 
 # ── Sensor source factory ──────────────────────────────────────────────
@@ -237,7 +254,6 @@ def _create_source(
 
 
 def run_bridge(
-    ambiance: str,
     source: str,
     alpha: float,
     rate: float,
@@ -247,12 +263,10 @@ def run_bridge(
     ui: bool,
 ) -> None:
     """
-    Main loop: read sensors → calibrate → smooth → send CC → display.
+    Main loop: read sensor → calibrate → smooth → send note → display.
 
     Parameters
     ----------
-    ambiance : str
-        Which ambiance config to load.
     source : str
         'sim' or 'serial'.
     alpha : float
@@ -268,8 +282,8 @@ def run_bridge(
     ui : bool
         If True, start the web calibration UI server.
     """
-    tracks = load_cc_config(ambiance)
-    reader = _create_source(source, len(tracks), port, baudrate)
+    track = load_note_config()
+    reader = _create_source(source, 1, port, baudrate)
     interval = 1.0 / rate
 
     # Load calibration thresholds
@@ -282,7 +296,7 @@ def run_bridge(
 
         state = BridgeState(
             calibrations=calibrations,
-            track_names=[t["name"] for t in tracks],
+            track_names=[track["name"]],
             bpm=bpm,
             max_override=max_override,
         )
@@ -293,16 +307,21 @@ def run_bridge(
     midi_port = mido.open_output("BioMusic", virtual=True)
     logger.info("Virtual MIDI port 'BioMusic' opened — visible in Logic Pro")
 
-    # Create one CCSender per track
-    senders = [
-        CCSender(
-            port=midi_port,
-            channel=t["midi_channel"],
-            cc_number=t["cc_number"],
-            alpha=alpha,
-        )
-        for t in tracks
-    ]
+    # Single note sender for the single sensor
+    sender = NoteSender(
+        port=midi_port,
+        channel=track["midi_channel"],
+        note_pool=track["note_pool"],
+        velocity=track["velocity"],
+        alpha=alpha,
+    )
+    logger.info(
+        "Note pool: %d notes (%s … %s), velocity %d",
+        len(track["note_pool"]),
+        track["note_pool"][0],
+        track["note_pool"][-1],
+        track["velocity"],
+    )
 
     # Graceful shutdown on Ctrl+C
     running = True
@@ -315,34 +334,29 @@ def run_bridge(
 
     source_label = "Arduino serial" if source == "serial" else "simulated"
     logger.info(
-        "BioMusic [%s] → '%s' (%d tracks) at %d Hz, alpha=%.2f — Ctrl+C to stop",
-        source_label, ambiance, len(tracks), rate, alpha,
+        "BioMusic [%s] → '%s' (notes, ch%d) at %d Hz, alpha=%.2f — Ctrl+C to stop",
+        source_label, track["name"], track["midi_channel"] + 1, rate, alpha,
     )
 
     # Header
-    track_names = [t["name"] for t in tracks]
-    header = "  |  ".join(
-        f"{COLORS[i]}{name:>8s} (CC{tracks[i]['cc_number']:>3d} ch{tracks[i]['midi_channel']+1}){RESET}"
-        for i, name in enumerate(track_names)
-    )
-    print(f"\n  {header}\n")
+    print(f"\n  {COLORS[0]}{track['name']:>8s} (notes ch{track['midi_channel']+1}, vel {track['velocity']}){RESET}\n")
 
     while running:
         t_start = time.monotonic()
 
-        values = reader.read()
+        value = reader.read()[0]
 
         # Use calibration data (from state if UI is active, else local copy)
         cals = state.calibrations if state else calibrations
 
-        for i, sender in enumerate(senders):
-            sender.send_calibrated(values[i], cals[i])
+        sender.send_calibrated(value, cals[0])
 
         # Stream to WebSocket if UI is active
         if state:
-            raw_ints = list(values)
-            state.raw_values = raw_ints
-            state.cc_values = [s.cc_value for s in senders]
+            state.raw_values = [value]
+            state.cc_values = [sender.value]
+            state.note_number = sender.note
+            state.note_name = sender.note_name
             loop = getattr(state, "_server_loop", None)
             broadcast = getattr(state, "_broadcast", None)
             if loop and broadcast:
@@ -350,14 +364,10 @@ def run_bridge(
 
         # Live terminal display
         bar_width = 20
-        parts = []
-        for i, sender in enumerate(senders):
-            v = sender.cc_value
-            filled = round(v / 127 * bar_width)
-            bar = "█" * filled + "░" * (bar_width - filled)
-            parts.append(f"{COLORS[i]}{bar} {v:>3d}{RESET}")
-        line = "  |  ".join(parts)
-        print(f"\r  {line}", end="", flush=True)
+        v = sender.value
+        filled = round(v / 127 * bar_width)
+        bar = "█" * filled + "░" * (bar_width - filled)
+        print(f"\r  {COLORS[0]}{bar} {v:>3d}  {sender.note_name:>3s}{RESET}", end="", flush=True)
 
         # Sleep to maintain target rate
         elapsed = time.monotonic() - t_start
@@ -365,8 +375,9 @@ def run_bridge(
         if sleep_time > 0:
             time.sleep(sleep_time)
 
-    # Cleanup
+    # Cleanup — release any sounding note before closing the port
     print()
+    sender.all_notes_off()
     if hasattr(reader, "close"):
         reader.close()
     midi_port.close()
@@ -379,19 +390,13 @@ def run_bridge(
 def main() -> None:
     """CLI entry point."""
     parser = argparse.ArgumentParser(
-        description="BioMusic — biosensor → MIDI CC bridge for Logic Pro X.",
+        description="BioMusic — biosensor → MIDI note bridge for Logic Pro X.",
     )
     parser.add_argument(
         "--source",
         choices=["sim", "serial"],
         default="sim",
         help="Data source: 'sim' for Perlin noise, 'serial' for real Arduino. Default: sim.",
-    )
-    parser.add_argument(
-        "--ambiance",
-        choices=["ambient", "techno"],
-        default="ambient",
-        help="Which ambiance CC mapping to use. Default: ambient (CC 20, 21, 22).",
     )
     parser.add_argument(
         "--port",
@@ -439,7 +444,6 @@ def main() -> None:
     atexit.register(_remove_pid)
 
     run_bridge(
-        ambiance=args.ambiance,
         source=args.source,
         alpha=args.alpha,
         rate=args.rate,

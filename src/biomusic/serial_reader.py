@@ -1,18 +1,18 @@
 """
-Arduino serial reader for capacitive biosensors.
+Arduino serial reader for a capacitive biosensor.
 
-Scans USB ports for Arduino boards, connects, and reads three
-capacitive sensor values sent as comma-separated integers.
+Scans USB ports for Arduino boards, connects, and reads one
+capacitive sensor value per line (EMA-smoothed on the Arduino).
 
 Values are returned as raw integers with no normalization — the
 Arduino may send any range (e.g. 0–1023 for standard ADC, or
 larger values for capacitance sensors like MPR121 / FDC1004).
 
 Provides the same interface as SensorSimulator (.read() -> list[int])
-so the rest of the MIDI CC pipeline works unchanged.
+so the rest of the MIDI note pipeline works unchanged.
 
-Expected Arduino serial format:
-    "val1,val2,val3\n"   e.g. "512,340,15800\n"
+Expected Arduino serial format (one value per line):
+    "val\n"   e.g. "512\n"
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def find_arduino_port() -> Optional[str]:
 
 class SerialReader:
     """
-    Reads 3 capacitive sensor values from an Arduino over serial.
+    Reads capacitive sensor values from an Arduino over serial.
 
     Same interface as SensorSimulator: call .read() to get a
     list of raw integer sensor values.
@@ -76,7 +76,7 @@ class SerialReader:
     baudrate : int
         Serial baudrate (default: 115200).
     n_sensors : int
-        Number of expected sensor values per line (default: 3).
+        Number of expected sensor values per line (default: 1).
 
     Raises
     ------
@@ -88,7 +88,7 @@ class SerialReader:
         self,
         port: Optional[str] = None,
         baudrate: int = 115200,
-        n_sensors: int = 3,
+        n_sensors: int = 1,
     ) -> None:
         if port is None:
             port = find_arduino_port()

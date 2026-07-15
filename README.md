@@ -1,8 +1,10 @@
-# BioMusic
+# BioMusic — single-note fork
 
 **Turn living organisms into musical instruments.**
 
-BioMusic is a real-time biosensor-to-MIDI bridge that transforms capacitive readings from plants, humans, and other living conductors into MIDI CC messages. These messages drive synthesizer parameters in Logic Pro X, creating music that responds to touch, proximity, and bioelectric presence.
+BioMusic is a real-time biosensor-to-MIDI bridge. On this branch (`single-note`), a **single capacitive sensor** drives a **MIDI note stream**: the calibrated sensor value selects a scale-quantized pitch (e.g. D minor pentatonic over C2–C6) played into Logic Pro X. Touch and proximity become melody.
+
+> The 3-sensor / MIDI CC version lives on `main`.
 
 ---
 
@@ -18,59 +20,49 @@ BioMusic is a real-time biosensor-to-MIDI bridge that transforms capacitive read
 ┌──────────────────────────────────────────────────────────┐
 │                    ARDUINO UNO                           │
 │                                                          │
-│   Pin 2 (reference) ──┬── 5.6M Ohm ── Pin 4 (sensor 1) │
-│                        ├── 5.6M Ohm ── Pin 6 (sensor 2) │
-│                        └── 5.6M Ohm ── Pin 8 (sensor 3) │
+│   Pin 2 (reference) ──── 10M Ohm ──── Pin 4 (sensor)    │
 │                                                          │
 │   CapacitiveSensor library → EMA smoothing (λ=0.1)      │
-│   Output: "raw1,raw2,raw3\n" @ 115200 baud              │
+│   Output: one value per line, "raw\n" @ 115200 baud     │
 └──────────────────────┬───────────────────────────────────┘
                        │ USB Serial
                        ▼
 ┌──────────────────────────────────────────────────────────┐
 │                   PYTHON BRIDGE                          │
 │                                                          │
-│   SerialReader → piecewise_map(a,b,c,d) → EMA → MIDI CC │
+│   SerialReader → piecewise_map(a,b,c,d) → EMA → NOTE    │
 │                                                          │
-│   Zones:  raw < a       → CC = 0      (idle)            │
-│           a ≤ raw < b   → CC ∈ [0,48] (proximity)       │
-│           b ≤ raw < c   → CC = 48     (dead zone)       │
-│           c ≤ raw < d   → CC ∈ [48,127] (touch)         │
-│           raw ≥ d       → CC = 127    (saturated)        │
+│   Zones:  raw < a       → value 0        → note OFF      │
+│           a ≤ raw < b   → value ∈ [0,48]  (proximity)    │
+│           b ≤ raw < c   → value = 48      (dead zone)    │
+│           c ≤ raw < d   → value ∈ [48,127] (touch)       │
+│           raw ≥ d       → value = 127     (saturated)    │
+│                                                          │
+│   value 1–127 → pitch in the scale pool (note_min..max) │
+│   note_off(old) + note_on(new, fixed velocity) on change│
 │                                                          │
 │   Virtual MIDI port: "BioMusic"                          │
 │   Web UI: http://localhost:8765 (FastAPI + WebSocket)    │
 └──────────────────────┬───────────────────────────────────┘
-                       │ MIDI CC
+                       │ MIDI notes
                        ▼
 ┌──────────────────────────────────────────────────────────┐
 │                  LOGIC PRO X                             │
 │                                                          │
-│   Ambient mode:                                          │
-│     Sensor 1 → Drone   (CC20, ch1) → Filter cutoff      │
-│     Sensor 2 → Texture (CC21, ch2) → Reverb wet/dry     │
-│     Sensor 3 → Hang    (CC22, ch3) → Delay feedback     │
-│                                                          │
-│   Techno mode:                                           │
-│     Sensor 1 → Drums   (CC23, ch1) → Filter cutoff      │
-│     Sensor 2 → Bass    (CC24, ch2) → Filter resonance   │
-│     Sensor 3 → Arp     (CC25, ch3) → Delay wet/dry      │
+│   Software Instrument track, MIDI input "BioMusic"       │
+│   Channel + scale + range set in config/note_mapping.yaml│
 └──────────────────────────────────────────────────────────┘
 ```
 
 ## Wiring Diagram
 
-All three sensors share **pin 2** as the reference pin. A **5.6 MΩ resistor** connects pin 2 to each sensor pin. A wire extends from each sensor pin to a conductive surface (foil, plant electrode, skin contact pad).
+A **10 MΩ resistor** connects pin 2 (reference) to pin 4 (sensor). A wire extends from pin 4 to a conductive surface (foil, plant electrode, skin contact pad).
 
 ```
                 Arduino Uno
             ┌──────────────────┐
             │                  │
-            │  Pin 8 ●────────┼──── 5.6MΩ ───┐
-            │                  │              │
-            │  Pin 6 ●────────┼──── 5.6MΩ ───┤
-            │                  │              │
-            │  Pin 4 ●────────┼──── 5.6MΩ ───┤
+            │  Pin 4 ●────────┼──── 10MΩ ────┐
             │                  │              │
             │  Pin 2 ●────────┼──────────────┘  (reference)
             │                  │
@@ -80,37 +72,39 @@ All three sensors share **pin 2** as the reference pin. A **5.6 MΩ resistor** c
                    │
               USB to Mac
 
-     From Pin 4 ──→ wire to Plant A / Human A
-     From Pin 6 ──→ wire to Plant B / Human B
-     From Pin 8 ──→ wire to Plant C / Human C
+     From Pin 4 ──→ wire to Plant / Human
 ```
 
-> **Why 5.6 MΩ?** Higher resistance = more sensitivity to proximity (body capacitance at distance). Standard capacitive touch uses 1–10 MΩ; 5.6 MΩ gives a good balance between proximity detection range and noise rejection for living organisms.
+> **Why megohm-range resistance?** Higher resistance = more sensitivity to proximity (body capacitance at distance). Standard capacitive touch uses 1–10 MΩ; the high value favors proximity detection range for living organisms.
 
-## Logic Pro X Projects
+## Note Mapping
 
-Two pre-configured Logic Pro X projects are included in `resources/logicprox/`:
+`config/note_mapping.yaml` defines the sensor → note behavior:
 
-| Project | Description |
-|---------|-------------|
-| **AmbiantBioMusic.logicx** | Ambient/drone soundscape — 3 tracks (drone, texture, hang) mapped to CC20-22 |
-| **TechnoBioMusic.logicx** | Techno/electronic — 3 tracks (drums, bass, arp) mapped to CC23-25 |
+```yaml
+track:
+  name: bio
+  midi_channel: 1        # 1-based (Logic convention)
+  note_min: C2
+  note_max: C6
+  velocity: 100          # fixed note_on velocity (1-127)
+  scale:
+    root: D
+    name: minor_pentatonic   # dorian, minor_pentatonic, natural_minor, major
+```
 
-Each project has a `*SAFE.logicx` backup copy.
-
-To connect: open the project in Logic Pro X, and the "BioMusic" virtual MIDI port will appear automatically when the Python bridge is running.
+The calibrated value (1–127) indexes linearly into the pool of scale notes within `[note_min, note_max]`. The idle zone (value 0) releases the note. Notes are strictly monophonic: `note_off(previous)` then `note_on(new)`. On shutdown, the bridge sends All Notes Off (CC 123) — no stuck notes.
 
 ## Calibration UI
 
 The web-based calibration interface runs at `http://localhost:8765` and provides:
 
-- **Real-time waveforms** for all 3 sensor channels (10-second rolling window)
+- **Real-time waveform** for the sensor (10-second rolling window)
 - **Draggable threshold lines** (a, b, c, d) directly on the waveform
-- **VU meters** showing MIDI CC output (0–127)
-- **Zone indicators** (IDLE / PROXIMITY / DEAD ZONE / TOUCH / SATURATED)
-- **Solo mode** — expand any channel to full height for precise calibration
+- **Current note display** (e.g. `E3`) + calibrated value (0–127)
+- **Zone indicator** (IDLE / PROXIMITY / DEAD ZONE / TOUCH / SATURATED)
 - **Max override** — lock the Y-axis scale or let it auto-expand
-- **10 reactive WebGL shaders** driven by the CC values in real time
+- **10 reactive WebGL shaders** driven by the calibrated value in real time
 - **Save/Load** calibration profiles to `config/calibration.yaml`
 
 ---
@@ -119,15 +113,16 @@ The web-based calibration interface runs at `http://localhost:8765` and provides
 
 ### Prerequisites
 
-- **Hardware:** Arduino Uno + 3 × 5.6 MΩ resistors + electrodes (foil, wires to plants)
+- **Hardware:** Arduino Uno + 10 MΩ resistor + electrode (foil, wire to plant)
 - **Software:** Python 3.14+, [uv](https://docs.astral.sh/uv/), Logic Pro X (macOS)
-- **Arduino:** Install the [CapacitiveSensor](https://github.com/PaulStoffregen/CapacitiveSensor) library, flash `resources/arduino/multiple_capacitive/multiple_capacitive.ino`
+- **Arduino:** Install the [CapacitiveSensor](https://github.com/PaulStoffregen/CapacitiveSensor) library, flash the single-sensor sketch (one `Serial.println(value)` per loop @ 115200 baud)
 
 ### Install
 
 ```bash
 git clone https://github.com/<your-username>/BioMusic.git
 cd BioMusic
+git checkout single-note
 uv sync
 ```
 
@@ -135,21 +130,20 @@ uv sync
 
 ```bash
 # With real Arduino (auto-detects USB port)
-uv run python scripts/launch.py --source serial --ambiance ambient --ui
+uv run python scripts/launch.py --source serial --ui
 
-# With simulated sensors (for testing without hardware)
-uv run python scripts/launch.py --ambiance ambient --ui
+# With simulated sensor (for testing without hardware)
+uv run python scripts/launch.py --ui
 ```
 
 Then open `http://localhost:8765` for the calibration UI.
 
-### MIDI Learn in Logic Pro X
+### Logic Pro X setup
 
-1. Open `AmbiantBioMusic.logicx` or `TechnoBioMusic.logicx`
-2. Select a track, open the target plugin
-3. Click the parameter you want to modulate
-4. Press `Cmd+L` (MIDI Learn)
-5. Touch the corresponding sensor — Logic maps it automatically
+1. Preferences → MIDI → Inputs: enable **BioMusic**
+2. Create a **Software Instrument** track (e.g. a synth or sampler)
+3. Set the track's MIDI input to "BioMusic" and the channel from `note_mapping.yaml`
+4. Record-arm the track — touching the sensor plays notes directly
 
 ---
 
@@ -158,39 +152,46 @@ Then open `http://localhost:8765` for the calibration UI.
 ```
 BioMusic/
 ├── config/
-│   ├── calibration.yaml       # Per-channel a/b/c/d thresholds + max_override
-│   └── cc_mapping.yaml        # MIDI CC routing for ambient/techno modes
+│   ├── calibration.yaml       # a/b/c/d thresholds + max_override
+│   ├── note_mapping.yaml      # MIDI channel, note range, scale, velocity
+│   └── cc_mapping.yaml        # (legacy, used by main-branch CC scripts)
 ├── resources/
 │   ├── arduino/               # Arduino sketch (CapacitiveSensor)
 │   └── logicprox/             # Logic Pro X project files
 ├── scripts/
 │   ├── launch.py              # Unified launcher (sim/serial, UI, PID mgmt)
-│   ├── arduino_cc_bridge.py   # Standalone serial → MIDI CC bridge
-│   └── midi_cc_bridge.py      # Standalone simulator → MIDI CC bridge
+│   ├── arduino_cc_bridge.py   # (legacy) serial → MIDI CC bridge
+│   └── midi_cc_bridge.py      # (legacy) simulator → MIDI CC bridge
 ├── src/biomusic/
-│   ├── calibration.py         # Piecewise a/b/c/d → CC mapping + YAML I/O
-│   ├── cc_sender.py           # EMA smoothing + MIDI CC output
+│   ├── calibration.py         # Piecewise a/b/c/d → 0-127 mapping + YAML I/O
+│   ├── note_sender.py         # EMA smoothing + scale-quantized MIDI notes
+│   ├── cc_sender.py           # (legacy) EMA smoothing + MIDI CC output
+│   ├── scales.py              # Musical scales + note name ↔ MIDI number
 │   ├── serial_reader.py       # Arduino USB serial auto-detect + parsing
 │   ├── sensor_sim.py          # Perlin noise sensor simulator
 │   ├── web_server.py          # FastAPI + WebSocket calibration server
-│   └── static/index.html      # Calibration UI (WebGL shaders, waveforms)
+│   └── static/index.html      # Calibration UI (WebGL shaders, waveform)
 └── pyproject.toml             # uv project config
 ```
 
 ## Signal Processing Pipeline
 
 ```
-Raw sensor (int) ──→ piecewise_map(a,b,c,d) ──→ CC target (0–127)
-                                                       │
-                                                       ▼
-                                              EMA smoothing (α=0.15)
-                                                       │
-                                                       ▼
-                                              Round + dedup ──→ MIDI CC out
-                                              (only send if changed)
+Raw sensor (int) ──→ piecewise_map(a,b,c,d) ──→ value (0–127)
+                                                     │
+                                                     ▼
+                                            EMA smoothing (α=0.15)
+                                                     │
+                                                     ▼
+                                   value 0    → note_off (silence)
+                                   value 1–127 → pool[round((v-1)/126·(N-1))]
+                                                     │
+                                                     ▼
+                                   pitch changed? → note_off(old) + note_on(new)
+                                   (dedup: silent while pitch holds)
 ```
 
-The **piecewise mapping** is scale-agnostic — it works with any sensor range (0–1023, 0–16000, etc.) as long as the a/b/c/d thresholds are calibrated to match. The EMA (Exponential Moving Average) smoothing produces organic, fluid parameter changes without jitter.
+The **piecewise mapping** is scale-agnostic — it works with any sensor range (0–1023, 0–16000, etc.) as long as the a/b/c/d thresholds are calibrated to match. Quantizing to a musical scale means each pitch covers a band of the 0–127 range, which adds natural stability on top of the EMA smoothing.
 
 ## References
 

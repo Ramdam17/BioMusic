@@ -45,12 +45,14 @@ class BridgeState:
     Thread-safe for simple attribute assignments under CPython's GIL.
     """
 
-    raw_values: list[int] = field(default_factory=lambda: [0, 0, 0])
-    cc_values: list[int] = field(default_factory=lambda: [0, 0, 0])
+    raw_values: list[int] = field(default_factory=lambda: [0])
+    cc_values: list[int] = field(default_factory=lambda: [0])
     calibrations: list[ChannelCalibration] = field(default_factory=list)
-    track_names: list[str] = field(default_factory=lambda: ["ch1", "ch2", "ch3"])
+    track_names: list[str] = field(default_factory=lambda: ["bio"])
     bpm: float = 130.0
     max_override: int | None = None
+    note_number: int | None = None
+    note_name: str = "—"
 
     def to_json(self) -> str:
         """Serialize current state for WebSocket push."""
@@ -58,6 +60,7 @@ class BridgeState:
             "type": "state",
             "raw": self.raw_values,
             "cc": self.cc_values,
+            "note": {"number": self.note_number, "name": self.note_name},
             "tracks": self.track_names,
             "bpm": self.bpm,
             "max_override": self.max_override,

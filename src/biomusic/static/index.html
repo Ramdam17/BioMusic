@@ -115,7 +115,7 @@ body::after {
 /* ─── Center Panel (Channels) ──────────────────────────────── */
 #center {
   display: grid;
-  grid-template-rows: repeat(3, 1fr);
+  grid-template-rows: repeat(1, 1fr);
   gap: 4px;
   padding: 4px 8px;
   overflow: hidden;
@@ -201,6 +201,11 @@ body::after {
   font-size: 0.85rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+.vu-note {
+  font-size: 1.3rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
 }
 
 /* Slider row */
@@ -1280,6 +1285,7 @@ void main() {
 // JavaScript — BioMusic Calibration UI
 // ═══════════════════════════════════════════════════════════════
 
+const N_CHANNELS = 1;
 const CHANNEL_COLORS = ['#00f0ff', '#f0ff00', '#ff00ff'];
 const CHANNEL_COLORS_RGB = [[0,240,255], [240,255,0], [255,0,255]];
 const THRESH_COLORS = { a: '#22ff88', b: '#00ccff', c: '#ff9900', d: '#ff2255' };
@@ -1303,7 +1309,7 @@ let shaderSelection = { left: 0, right: 1 };
 // ─── Max override helpers ─────────────────────────────────────
 function setGlobalMax(newMax) {
   globalMax = newMax;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < N_CHANNELS; i++) {
     for (const p of ['a', 'b', 'c', 'd']) {
       document.getElementById(`sl-${p}-${i}`).max = globalMax;
     }
@@ -1357,7 +1363,7 @@ function buildChannels() {
   const center = document.getElementById('center');
   center.innerHTML = '';
 
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < N_CHANNELS; i++) {
     channels[i] = createChannel(i);
     const ch = channels[i];
 
@@ -1375,6 +1381,7 @@ function buildChannels() {
       </div>
       <div class="ch-vu">
         <div class="vu-canvas"><canvas id="ch-vu-${i}"></canvas></div>
+        <div class="vu-note" style="color:${ch.color}" id="ch-note-${i}">—</div>
         <div class="vu-value" style="color:${ch.color}" id="ch-cc-${i}">0</div>
       </div>
       <div class="ch-cc-bar">
@@ -1547,7 +1554,7 @@ function drawWaveform(chIdx) {
 
 // ─── Waveform draggable thresholds ────────────────────────────
 function setupWaveformDrag() {
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < N_CHANNELS; i++) {
     const canvas = document.getElementById(`ch-wf-${i}`);
     let dragging = null; // 'a', 'b', 'c', 'd' or null
 
@@ -1596,10 +1603,10 @@ function setupWaveformDrag() {
 function toggleSolo(i) {
   const center = document.getElementById('center');
   if (soloChannel === i) {
-    // Collapse: restore normal 3-row layout
+    // Collapse: restore normal layout
     soloChannel = null;
-    center.style.gridTemplateRows = 'repeat(3, 1fr)';
-    for (let j = 0; j < 3; j++) {
+    center.style.gridTemplateRows = `repeat(${N_CHANNELS}, 1fr)`;
+    for (let j = 0; j < N_CHANNELS; j++) {
       document.getElementById(`ch-${j}`).classList.remove('ch-hidden');
       document.getElementById(`expand-btn-${j}`).classList.remove('active');
     }
@@ -1607,7 +1614,7 @@ function toggleSolo(i) {
     // Expand: solo this channel, hide others
     soloChannel = i;
     center.style.gridTemplateRows = '1fr';
-    for (let j = 0; j < 3; j++) {
+    for (let j = 0; j < N_CHANNELS; j++) {
       if (j !== i) {
         document.getElementById(`ch-${j}`).classList.add('ch-hidden');
         document.getElementById(`expand-btn-${j}`).classList.remove('active');
@@ -1675,7 +1682,7 @@ function connectWS() {
     if (msg.type === 'state') {
       // Update calibrations if provided
       if (msg.calibrations) {
-        for (let i = 0; i < msg.calibrations.length && i < 3; i++) {
+        for (let i = 0; i < msg.calibrations.length && i < N_CHANNELS; i++) {
           const cal = msg.calibrations[i];
           channels[i].cal = { a: cal.a, b: cal.b, c: cal.c, d: cal.d };
           channels[i].name = cal.name || `Channel ${i + 1}`;
@@ -1686,7 +1693,7 @@ function connectWS() {
         }
         // Update track names
         if (msg.tracks) {
-          for (let i = 0; i < msg.tracks.length && i < 3; i++) {
+          for (let i = 0; i < msg.tracks.length && i < N_CHANNELS; i++) {
             document.getElementById(`ch-name-${i}`).textContent = msg.tracks[i];
           }
         }
@@ -1713,7 +1720,7 @@ function connectWS() {
           }
         }
 
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < N_CHANNELS; i++) {
           channels[i].raw = msg.raw[i];
           channels[i].cc = msg.cc[i];
 
@@ -1731,8 +1738,14 @@ function connectWS() {
           updateZoneDisplay(i);
         }
 
-        // Update shader uniforms
-        updateShaderUniforms(msg.cc);
+        // Note name display
+        if (msg.note) {
+          document.getElementById('ch-note-0').textContent = msg.note.name;
+        }
+
+        // Update shader uniforms — single signal feeds all three (u_cc1/2/3)
+        const v = msg.cc[0];
+        updateShaderUniforms([v, v, v]);
       }
 
       // Update BPM
@@ -1919,7 +1932,7 @@ function switchShader(side, shaderIdx) {
 // ─── Render loop ──────────────────────────────────────────────
 function renderLoop() {
   // Waveforms + VU meters
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < N_CHANNELS; i++) {
     drawWaveform(i);
     drawVU(i);
   }

@@ -109,11 +109,9 @@ def piecewise_map(raw_value: int, cal: ChannelCalibration) -> int:
 
 
 def default_calibrations() -> list[ChannelCalibration]:
-    """Return 3 channels with sensible default thresholds."""
+    """Return 1 channel with sensible default thresholds."""
     return [
         ChannelCalibration(name="channel_1", a=100, b=400, c=500, d=900),
-        ChannelCalibration(name="channel_2", a=100, b=400, c=500, d=900),
-        ChannelCalibration(name="channel_3", a=100, b=400, c=500, d=900),
     ]
 
 

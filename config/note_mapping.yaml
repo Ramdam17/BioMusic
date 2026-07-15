@@ -1,0 +1,18 @@
+# BioMusic single-note fork — sensor → MIDI note mapping.
+#
+# The calibrated sensor value (0–127) selects a pitch from the scale,
+# quantized within [note_min, note_max]. Value 0 (idle zone) = note off.
+#
+# midi_channel is 1-based (Logic convention); converted to 0-based for mido.
+# scale.name must be a key of SCALES in src/biomusic/scales.py:
+#   dorian, minor_pentatonic, natural_minor, major
+
+track:
+  name: bio
+  midi_channel: 1
+  note_min: C2
+  note_max: C6
+  velocity: 100          # fixed note_on velocity (1-127)
+  scale:
+    root: D
+    name: minor_pentatonic
