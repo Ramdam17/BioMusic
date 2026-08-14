@@ -34,7 +34,8 @@ rather than a native BLE SoC:
   would *not* compile on nRF52/SAMD21 without a fork.
 - BLE is driven over SPI by **AT commands** (`Adafruit_BluefruitLE_nRF51`), not
   by the native nRF52 `BLEService`/`BLECharacteristic` API. Every GATT value
-  update costs one AT round-trip — this drives the throttling decision below.
+  update costs one AT round-trip (~9 ms measured), and the module's firmware
+  vintage constrains which AT parameters exist — see both findings below.
 
 Sensor wiring is unchanged: 10 MΩ between A1 (reference) and A0 (sense).
 No pin conflict — the onboard Bluefruit module uses pins 8 (CS), 7 (IRQ),
