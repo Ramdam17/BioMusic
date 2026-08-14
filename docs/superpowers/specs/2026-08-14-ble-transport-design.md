@@ -63,16 +63,20 @@ rather than dependent on what is left in the module's NVM:
 AT+GATTCLEAR
 AT+GAPDEVNAME=BioMusic
 AT+GATTADDSERVICE=UUID=0xFFF0
-AT+GATTADDCHAR=UUID=0xFFF1,PROPERTIES=0x12,MIN_LEN=2,MAX_LEN=2,DATATYPE=3,VALUE=0
+AT+GATTADDCHAR=UUID=0xFFF1,PROPERTIES=0x12,MIN_LEN=2,MAX_LEN=2,DATATYPE=2,VALUE=00-00
 AT+GAPSETADVDATA=02-01-06-03-02-F0-FF
 AT+GATTLIST                (debug echo of the resulting table)
 ATZ                        (reset so the new GATT table takes effect)
 ```
 
 `AT+GATTADDCHAR` returns the characteristic index; it is captured and reused for
-every update (`AT+GATTCHAR=<idx>,<value>`). `DATATYPE=3` (INTEGER) with
-`MIN_LEN=MAX_LEN=2` makes the module encode the uint16 little-endian, so the
-sketch passes a plain decimal integer and no hex packing is needed.
+every update (`AT+GATTCHAR=<idx>,<value>`).
+
+`DATATYPE=2` (BYTEARRAY) with explicit little-endian hex bytes (`LL-HH`) is used
+rather than `DATATYPE=3` (INTEGER) with a decimal value: INTEGER packing depends
+on firmware interpretation, whereas the byte form is what Adafruit's own examples
+use and is unambiguous. The wire format is identical either way — uint16
+little-endian — so nothing downstream is affected.
 
 ### `AT+GAPSETADVDATA` is mandatory, not cosmetic
 
