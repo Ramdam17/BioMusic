@@ -1,9 +1,10 @@
 /*
  * BioMusic — single capacitive sensor over USB serial (reference sketch).
  *
- * Known-good test firmware, kept for fallback and comparison against the BLE
- * variant in ../ble_capacitive/. Prints "0,<value>,4000" so the Arduino IDE
- * serial plotter shows fixed guide lines around the signal.
+ * Known-good fallback firmware for the --source serial pipeline. Prints ONE
+ * integer per line, which is the format SerialReader expects (n_sensors=1);
+ * the original test sketch's "0,<value>,4000" plotter guides would be
+ * rejected by the line parser.
  *
  * Wiring: 10M resistor between A1 (reference) and A0 (sense); add a wire
  * and/or foil to the sense pin as the electrode.
@@ -27,11 +28,7 @@ void loop() {
 
   newValue = lambda * total + (1 - lambda) * newValue;
 
-  Serial.print((int) 0);
-  Serial.print(",");
-  Serial.print((int) newValue);
-  Serial.print(",");
-  Serial.println((int) 4000);
+  Serial.println((int) newValue);  // one value per line — SerialReader format
 
   delay(10);  // limit the serial data rate
 }
