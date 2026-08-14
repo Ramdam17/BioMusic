@@ -1,0 +1,13 @@
+# BioMusic BLE transport — Adafruit Feather 32u4 Bluefruit LE peripheral.
+#
+# The board advertises custom service 0xFFF0 and notifies a uint16
+# little-endian reading on characteristic 0xFFF1 at ~30 Hz. 16-bit UUIDs expand
+# to the Bluetooth base UUID, which is the form bleak/CoreBluetooth expect.
+
+ble:
+  service_uuid: "0000fff0-0000-1000-8000-00805f9b34fb"   # 0xFFF0
+  char_uuid: "0000fff1-0000-1000-8000-00805f9b34fb"      # 0xFFF1
+  device_name: BioMusic       # fallback when service-UUID filtering finds nothing
+  scan_timeout_s: 10.0        # per scan attempt
+  stale_timeout_s: 1.0        # beyond this, read() returns 0 -> note off
+  reconnect_delay_s: 2.0      # between connection attempts

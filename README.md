@@ -1,10 +1,10 @@
-# BioMusic — single-note fork
+# BioMusic — single-note fork, BLE transport
 
 **Turn living organisms into musical instruments.**
 
-BioMusic is a real-time biosensor-to-MIDI bridge. On this branch (`single-note`), a **single capacitive sensor** drives a **MIDI note stream**: the calibrated sensor value selects a scale-quantized pitch (e.g. D minor pentatonic over C2–C6) played into Logic Pro X. Touch and proximity become melody.
+BioMusic is a real-time biosensor-to-MIDI bridge. On this branch (`single-note-ble`), a **single capacitive sensor** on a wireless Adafruit Feather drives a **MIDI note stream**: the calibrated sensor value selects a scale-quantized pitch (e.g. D minor pentatonic over C2–C6) played into Logic Pro X. Touch and proximity become melody — with no cable between the electrode and the Mac.
 
-> The 3-sensor / MIDI CC version lives on `main`.
+> The USB-serial version of this pipeline lives on `single-note`; the 3-sensor / MIDI CC version lives on `main`. Both transports remain available here via `--source`.
 
 ---
 
@@ -18,19 +18,20 @@ BioMusic is a real-time biosensor-to-MIDI bridge. On this branch (`single-note`)
                                │ bioelectric contact
                                ▼
 ┌──────────────────────────────────────────────────────────┐
-│                    ARDUINO UNO                           │
+│            FEATHER 32U4 BLUEFRUIT LE                     │
 │                                                          │
-│   Pin 2 (reference) ──── 10M Ohm ──── Pin 4 (sensor)    │
+│   A1 (reference) ──────── 10M Ohm ──────── A0 (sensor)  │
 │                                                          │
 │   CapacitiveSensor library → EMA smoothing (λ=0.1)      │
-│   Output: one value per line, "raw\n" @ 115200 baud     │
+│   Bluefruit LE module (nRF51) driven by AT over SPI      │
+│   Notifies uint16 LE on 0xFFF1 of service 0xFFF0 @ 30 Hz │
 └──────────────────────┬───────────────────────────────────┘
-                       │ USB Serial
+                       │ BLE notify (FFF0 / FFF1)
                        ▼
 ┌──────────────────────────────────────────────────────────┐
 │                   PYTHON BRIDGE                          │
 │                                                          │
-│   SerialReader → piecewise_map(a,b,c,d) → EMA → NOTE    │
+│   BLEReader → piecewise_map(a,b,c,d) → EMA → NOTE       │
 │                                                          │
 │   Zones:  raw < a       → value 0        → note OFF      │
 │           a ≤ raw < b   → value ∈ [0,48]  (proximity)    │
@@ -40,6 +41,7 @@ BioMusic is a real-time biosensor-to-MIDI bridge. On this branch (`single-note`)
 │                                                          │
 │   value 1–127 → pitch in the scale pool (note_min..max) │
 │   note_off(old) + note_on(new, fixed velocity) on change│
+│   BLE stale > 1 s → value 0 → note released (no hang)   │
 │                                                          │
 │   Virtual MIDI port: "BioMusic"                          │
 │   Web UI: http://localhost:8765 (FastAPI + WebSocket)    │
@@ -56,26 +58,70 @@ BioMusic is a real-time biosensor-to-MIDI bridge. On this branch (`single-note`)
 
 ## Wiring Diagram
 
-A **10 MΩ resistor** connects pin 2 (reference) to pin 4 (sensor). A wire extends from pin 4 to a conductive surface (foil, plant electrode, skin contact pad).
+A **10 MΩ resistor** connects A1 (reference) to A0 (sense). A wire extends from A0 to a conductive surface (foil, plant electrode, skin contact pad). The onboard Bluefruit module occupies pins 8 (CS), 7 (IRQ) and 4 (RST) — no conflict with the analog pins.
 
 ```
-                Arduino Uno
+         Feather 32u4 Bluefruit LE
             ┌──────────────────┐
             │                  │
-            │  Pin 4 ●────────┼──── 10MΩ ────┐
+            │  A0   ●─────────┼──── 10MΩ ────┐
             │                  │              │
-            │  Pin 2 ●────────┼──────────────┘  (reference)
+            │  A1   ●─────────┼──────────────┘  (reference)
             │                  │
             │  GND  ●         │
-            │  5V   ●         │
+            │  BAT  ●         │  LiPo for untethered use
             └──────────────────┘
                    │
-              USB to Mac
+              USB (power / flashing only — data goes over BLE)
 
-     From Pin 4 ──→ wire to Plant / Human
+     From A0 ──→ wire to Plant / Human
 ```
 
 > **Why megohm-range resistance?** Higher resistance = more sensitivity to proximity (body capacitance at distance). Standard capacitive touch uses 1–10 MΩ; the high value favors proximity detection range for living organisms.
+
+## BLE Transport
+
+The board is a BLE peripheral; the Python bridge is the central. Discovery is by
+**service UUID**, so no MAC address needs hardcoding.
+
+| Item | Value |
+|---|---|
+| Service | `0xFFF0` → `0000fff0-0000-1000-8000-00805f9b34fb` |
+| Characteristic | `0xFFF1` → `0000fff1-0000-1000-8000-00805f9b34fb` |
+| Properties | Read + Notify (`0x12`) |
+| Payload | `uint16` little-endian, 2 bytes |
+| Device name | `BioMusic` (fallback filter) |
+| Rate | ~30 Hz, matching the bridge loop |
+
+Settings live in `config/ble.yaml`:
+
+```yaml
+ble:
+  service_uuid: "0000fff0-0000-1000-8000-00805f9b34fb"
+  char_uuid: "0000fff1-0000-1000-8000-00805f9b34fb"
+  device_name: BioMusic
+  scan_timeout_s: 10.0
+  stale_timeout_s: 1.0       # beyond this, read() returns 0 -> note off
+  reconnect_delay_s: 2.0
+```
+
+**Link loss releases the note.** If no notification arrives within
+`stale_timeout_s`, the reader returns 0, which the pipeline already maps to
+`note_off`. A dead battery or a walk out of range produces silence, never a note
+sustaining forever in Logic. The reader then reconnects on its own.
+
+### Troubleshooting
+
+- **The board is never found.** First suspect is a missing
+  `AT+GAPSETADVDATA` in the firmware. On Bluefruit AT firmware a custom service
+  UUID does *not* reach the advertisement packet by itself, so a central
+  filtering by service UUID cannot see the board at all.
+- **`Option Error: DATATYPE=...` when flashing.** Older module firmware (0.6.7,
+  shipped 2015) has no `DATATYPE` parameter on `AT+GATTADDCHAR`. Omit it — the
+  default byte-array behaviour is what this design wants anyway.
+- **Sluggish response.** The capacitive read dominates the loop, not BLE:
+  `capacitiveSensor(30)` costs ~40 ms against ~9 ms for an AT round-trip. Lower
+  `CS_SAMPLES` in the firmware to trade a little noise for latency.
 
 ## Note Mapping
 
@@ -113,27 +159,30 @@ The web-based calibration interface runs at `http://localhost:8765` and provides
 
 ### Prerequisites
 
-- **Hardware:** Arduino Uno + 10 MΩ resistor + electrode (foil, wire to plant)
+- **Hardware:** Adafruit Feather 32u4 Bluefruit LE + 10 MΩ resistor + electrode (foil, wire to plant); optional LiPo for untethered use
 - **Software:** Python 3.14+, [uv](https://docs.astral.sh/uv/), Logic Pro X (macOS)
-- **Arduino:** Install the [CapacitiveSensor](https://github.com/PaulStoffregen/CapacitiveSensor) library, flash the single-sensor sketch (one `Serial.println(value)` per loop @ 115200 baud)
+- **Arduino:** Install [CapacitiveSensor](https://github.com/PaulStoffregen/CapacitiveSensor) and [Adafruit_BluefruitLE_nRF51](https://github.com/adafruit/Adafruit_BluefruitLE_nRF51), then flash `resources/arduino/ble_capacitive/ble_capacitive.ino`
 
 ### Install
 
 ```bash
 git clone https://github.com/<your-username>/BioMusic.git
 cd BioMusic
-git checkout single-note
+git checkout single-note-ble
 uv sync
 ```
 
 ### Run
 
 ```bash
-# With real Arduino (auto-detects USB port)
-uv run python scripts/launch.py --source serial --ui
-
-# With simulated sensor (for testing without hardware)
+# Wireless Feather over BLE (default) — discovers the board by service UUID
 uv run python scripts/launch.py --ui
+
+# Simulated sensor (no hardware)
+uv run python scripts/launch.py --source sim --ui
+
+# USB-tethered Arduino (auto-detects the port)
+uv run python scripts/launch.py --source serial --ui
 ```
 
 Then open `http://localhost:8765` for the calibration UI.
@@ -154,9 +203,12 @@ BioMusic/
 ├── config/
 │   ├── calibration.yaml       # a/b/c/d thresholds + max_override
 │   ├── note_mapping.yaml      # MIDI channel, note range, scale, velocity
+│   ├── ble.yaml               # service/char UUIDs, scan + staleness timeouts
 │   └── cc_mapping.yaml        # (legacy, used by main-branch CC scripts)
 ├── resources/
-│   ├── arduino/               # Arduino sketch (CapacitiveSensor)
+│   ├── arduino/
+│   │   ├── ble_capacitive/            # BLE peripheral firmware (this branch)
+│   │   └── single_capacitive_serial/  # USB serial reference sketch
 │   └── logicprox/             # Logic Pro X project files
 ├── scripts/
 │   ├── launch.py              # Unified launcher (sim/serial, UI, PID mgmt)
@@ -164,6 +216,7 @@ BioMusic/
 │   └── midi_cc_bridge.py      # (legacy) simulator → MIDI CC bridge
 ├── src/biomusic/
 │   ├── calibration.py         # Piecewise a/b/c/d → 0-127 mapping + YAML I/O
+│   ├── ble_reader.py          # BLE central (bleak) + staleness-to-silence
 │   ├── note_sender.py         # EMA smoothing + scale-quantized MIDI notes
 │   ├── cc_sender.py           # (legacy) EMA smoothing + MIDI CC output
 │   ├── scales.py              # Musical scales + note name ↔ MIDI number
@@ -177,7 +230,7 @@ BioMusic/
 ## Signal Processing Pipeline
 
 ```
-Raw sensor (int) ──→ piecewise_map(a,b,c,d) ──→ value (0–127)
+BLE uint16 (LE) ──→ piecewise_map(a,b,c,d) ──→ value (0–127)
                                                      │
                                                      ▼
                                             EMA smoothing (α=0.15)
@@ -191,7 +244,9 @@ Raw sensor (int) ──→ piecewise_map(a,b,c,d) ──→ value (0–127)
                                    (dedup: silent while pitch holds)
 ```
 
-The **piecewise mapping** is scale-agnostic — it works with any sensor range (0–1023, 0–16000, etc.) as long as the a/b/c/d thresholds are calibrated to match. Quantizing to a musical scale means each pitch covers a band of the 0–127 range, which adds natural stability on top of the EMA smoothing.
+Values arrive by BLE notification into a cache that the bridge loop samples; a
+stale cache reads as 0, so link loss releases the note. The **piecewise
+mapping** is scale-agnostic — it works with any sensor range (0–1023, 0–16000, etc.) as long as the a/b/c/d thresholds are calibrated to match. Quantizing to a musical scale means each pitch covers a band of the 0–127 range, which adds natural stability on top of the EMA smoothing.
 
 ## References
 

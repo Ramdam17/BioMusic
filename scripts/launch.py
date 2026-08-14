@@ -8,11 +8,13 @@ zone releases the note. On startup, kills any previously running
 BioMusic instance via PID file.
 
 Usage:
-    # Simulated sensor (default)
-    python scripts/launch.py
+    # Wireless sensor over BLE (default)
     python scripts/launch.py --ui
 
-    # Real Arduino sensor
+    # Simulated sensor (no hardware)
+    python scripts/launch.py --source sim --ui
+
+    # USB-tethered Arduino
     python scripts/launch.py --source serial
     python scripts/launch.py --source serial --port /dev/cu.usbmodem14101
 
@@ -54,6 +56,7 @@ logger = logging.getLogger(__name__)
 PID_FILE = Path("/tmp/biomusic.pid")
 UI_PORT = 8765
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "note_mapping.yaml"
+BLE_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "ble.yaml"
 CALIBRATION_PATH = Path(__file__).resolve().parent.parent / "config" / "calibration.yaml"
 
 # ANSI colors for terminal display
@@ -207,6 +210,21 @@ def load_note_config() -> dict:
     }
 
 
+def load_ble_config() -> dict:
+    """
+    Load BLE transport settings from config/ble.yaml.
+
+    Returns
+    -------
+    dict
+        Keys: service_uuid, char_uuid, device_name, scan_timeout_s,
+        stale_timeout_s, reconnect_delay_s.
+    """
+    with open(BLE_CONFIG_PATH) as f:
+        config = yaml.safe_load(f)
+    return config["ble"]
+
+
 # ── Sensor source factory ──────────────────────────────────────────────
 
 
@@ -224,7 +242,8 @@ def _create_source(
     Parameters
     ----------
     source : str
-        'sim' for simulated Perlin noise, 'serial' for real Arduino.
+        'ble' for the wireless Feather, 'sim' for simulated Perlin noise,
+        'serial' for a USB-tethered Arduino.
     n_sensors : int
         Number of sensor channels.
     port : str or None
@@ -234,12 +253,27 @@ def _create_source(
 
     Returns
     -------
-    SensorSimulator or SerialReader
+    BLEReader, SensorSimulator or SerialReader
     """
     if source == "sim":
         from biomusic.sensor_sim import SensorSimulator
         logger.info("Using simulated sensors (Perlin noise)")
         return SensorSimulator(n_sensors=n_sensors)
+
+    if source == "ble":
+        from biomusic.ble_reader import BLEReader
+
+        cfg = load_ble_config()
+        logger.info("Using BLE sensor — scanning for service %s", cfg["service_uuid"])
+        return BLEReader(
+            service_uuid=cfg["service_uuid"],
+            char_uuid=cfg["char_uuid"],
+            device_name=cfg.get("device_name"),
+            scan_timeout=float(cfg["scan_timeout_s"]),
+            stale_timeout=float(cfg["stale_timeout_s"]),
+            reconnect_delay=float(cfg["reconnect_delay_s"]),
+            n_sensors=n_sensors,
+        )
 
     from biomusic.serial_reader import SerialReader
     try:
@@ -332,7 +366,7 @@ def run_bridge(
 
     signal.signal(signal.SIGINT, handle_sigint)
 
-    source_label = "Arduino serial" if source == "serial" else "simulated"
+    source_label = {"ble": "BLE", "serial": "Arduino serial", "sim": "simulated"}[source]
     logger.info(
         "BioMusic [%s] → '%s' (notes, ch%d) at %d Hz, alpha=%.2f — Ctrl+C to stop",
         source_label, track["name"], track["midi_channel"] + 1, rate, alpha,
@@ -394,9 +428,10 @@ def main() -> None:
     )
     parser.add_argument(
         "--source",
-        choices=["sim", "serial"],
-        default="sim",
-        help="Data source: 'sim' for Perlin noise, 'serial' for real Arduino. Default: sim.",
+        choices=["ble", "sim", "serial"],
+        default="ble",
+        help="Data source: 'ble' for the wireless Feather, 'sim' for Perlin "
+             "noise, 'serial' for a USB Arduino. Default: ble.",
     )
     parser.add_argument(
         "--port",
