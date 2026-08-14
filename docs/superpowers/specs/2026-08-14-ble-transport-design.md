@@ -1,0 +1,186 @@
+# BLE transport for the single-note bridge — design
+
+**Date:** 2026-08-14
+**Branch:** `single-note-ble` (off `single-note`)
+**Status:** approved, pending implementation
+
+## Context
+
+The `single-note` branch reads one capacitive sensor over USB serial and turns
+it into scale-quantized MIDI notes. USB tethering is a constraint for live
+performance: the electrode (plant or human) must sit within cable reach of the
+Mac running Logic Pro.
+
+This design replaces the wire with Bluetooth Low Energy while changing nothing
+downstream. The sensor board becomes a BLE peripheral publishing the smoothed
+sensor value; the Python bridge becomes a BLE central that discovers the board
+by service UUID, subscribes, and feeds the existing calibration → note pipeline
+untouched.
+
+**Outcome:** `uv run python scripts/launch.py --source ble --ui` behaves exactly
+like the serial version, wirelessly.
+
+## Hardware
+
+Adafruit **Feather 32u4 Bluefruit LE** — confirmed by USB VID/PID
+(`0x239A` / `0x800C`, product name "Feather 32u4") plus the presence of the
+`Adafruit_BluefruitLE_nRF51` library in the user's sketchbook.
+
+Two consequences follow from the board being an **AVR + companion BLE module**
+rather than a native BLE SoC:
+
+- `CapacitiveSensor` (Paul Stoffregen) manipulates AVR port registers directly.
+  It compiles natively here, which is why the existing test sketch works. It
+  would *not* compile on nRF52/SAMD21 without a fork.
+- BLE is driven over SPI by **AT commands** (`Adafruit_BluefruitLE_nRF51`), not
+  by the native nRF52 `BLEService`/`BLECharacteristic` API. Every GATT value
+  update costs one AT round-trip — this drives the throttling decision below.
+
+Sensor wiring is unchanged: 10 MΩ between A1 (reference) and A0 (sense).
+No pin conflict — the onboard Bluefruit module uses pins 8 (CS), 7 (IRQ),
+4 (RST).
+
+## GATT contract
+
+| Item | Value |
+|---|---|
+| Service | `0xFFF0` → `0000fff0-0000-1000-8000-00805f9b34fb` |
+| Characteristic | `0xFFF1` → `0000fff1-0000-1000-8000-00805f9b34fb` |
+| Properties | Read + Notify (`0x12`) |
+| Payload | `uint16` little-endian, 2 bytes |
+| Device name | `BioMusic` |
+
+**Payload width is 2 bytes, not 1.** `config/calibration.yaml` carries `d: 4096`
+and `max_override: 4096`, so raw sensor values routinely exceed 255 and 1023.
+Values are clamped to `[0, 65535]` on the firmware side.
+
+## Firmware — `resources/arduino/ble_capacitive/ble_capacitive.ino`
+
+The GATT table is rebuilt on every boot so the board's state is deterministic
+rather than dependent on what is left in the module's NVM:
+
+```
+AT+GATTCLEAR
+AT+GAPDEVNAME=BioMusic
+AT+GATTADDSERVICE=UUID=0xFFF0
+AT+GATTADDCHAR=UUID=0xFFF1,PROPERTIES=0x12,MIN_LEN=2,MAX_LEN=2,DATATYPE=3,VALUE=0
+AT+GAPSETADVDATA=02-01-06-03-02-F0-FF
+AT+GATTLIST                (debug echo of the resulting table)
+ATZ                        (reset so the new GATT table takes effect)
+```
+
+`AT+GATTADDCHAR` returns the characteristic index; it is captured and reused for
+every update (`AT+GATTCHAR=<idx>,<value>`). `DATATYPE=3` (INTEGER) with
+`MIN_LEN=MAX_LEN=2` makes the module encode the uint16 little-endian, so the
+sketch passes a plain decimal integer and no hex packing is needed.
+
+### `AT+GAPSETADVDATA` is mandatory, not cosmetic
+
+On Bluefruit AT firmware a custom service UUID does **not** reach the
+advertisement packet on its own. Without explicit advertising data, a central
+filtering by service UUID finds nothing — and discovery-by-service is precisely
+what this design requires. The 7 bytes decode as:
+
+```
+02 01 06      flags: LE General Discoverable, BR/EDR not supported
+03 02 F0 FF   length 3, type 0x02 (16-bit service UUID list), 0xFFF0 little-endian
+```
+
+Setting custom advertising data pushes the device name into the scan response
+rather than the advertisement; discovery by service UUID is unaffected, and the
+name remains available as a fallback filter.
+
+### Sampling vs notification rate
+
+The existing sketch samples at 100 Hz (`delay(10)`). Notifying at that rate
+would mean 100 AT round-trips per second over SPI, which the module cannot
+sustain.
+
+**Decision:** keep sampling and the EMA at 100 Hz — the smoothing character
+(λ = 0.1) is preserved — but notify only every 3rd sample, ≈33 Hz. That matches
+the bridge loop's 30 Hz consumption, so no information is lost downstream.
+
+The sketch keeps a `Serial.print` of the same value for USB debugging, which
+costs nothing when no host is attached.
+
+## Python — `src/biomusic/ble_reader.py`
+
+`bleak` is asyncio; the bridge loop is synchronous at 30 Hz. Three options were
+weighed:
+
+| Approach | Verdict |
+|---|---|
+| **A. Dedicated BLE thread + latest-value cache** | **Chosen.** Honors the existing `.read() -> list[int]` contract; mirrors the daemon-thread-with-own-event-loop pattern already used by `web_server.py`. |
+| B. Make the whole bridge async | Rejected — forces a rewrite of `run_bridge`, MIDI output, and the sim/serial sources' sync interface for no gain. |
+| C. Separate BLE process + IPC | Rejected — extra moving part and latency on a live performance tool. |
+
+```python
+class BLEReader:
+    def __init__(self, service_uuid: str, char_uuid: str,
+                 device_name: str | None = None, scan_timeout: float = 10.0,
+                 stale_timeout: float = 1.0, reconnect_delay: float = 2.0,
+                 n_sensors: int = 1) -> None: ...
+    def read(self) -> list[int]: ...   # non-blocking; same contract as SerialReader
+    def close(self) -> None: ...
+    @property
+    def connected(self) -> bool: ...
+```
+
+A daemon thread runs its own event loop: scan filtered by service UUID (falling
+back to device name), connect, `start_notify`, then reconnect on drop after
+`reconnect_delay`. The notification callback decodes the uint16 and stamps a
+monotonic timestamp. `read()` only reads that cached pair — it never blocks the
+audio-rate loop.
+
+### Stale data must silence, not sustain
+
+`SerialReader.read()` holds its last value on error, which is right for a wire
+that glitches for one line. Applied to BLE it is wrong: a dropped link would
+leave `read()` returning the same non-zero value forever, and the note pipeline
+would **sustain a note indefinitely** in Logic Pro.
+
+**Decision:** if no notification has arrived within `stale_timeout` (default
+1 s), `read()` returns `0`. The pipeline already maps 0 to `note_off`, so a
+BLE failure degrades to silence rather than a stuck note. This composes with
+the `all_notes_off()` already sent on shutdown.
+
+## Configuration — `config/ble.yaml`
+
+```yaml
+ble:
+  service_uuid: "0000fff0-0000-1000-8000-00805f9b34fb"
+  char_uuid:    "0000fff1-0000-1000-8000-00805f9b34fb"
+  device_name: BioMusic      # fallback when service-UUID filtering finds nothing
+  scan_timeout_s: 10.0
+  stale_timeout_s: 1.0       # beyond this, read() returns 0 -> note off
+  reconnect_delay_s: 2.0
+```
+
+## Integration
+
+`scripts/launch.py`: `"ble"` joins `--source` (and becomes the default on this
+branch); `_create_source()` gains a `ble` branch loading `config/ble.yaml`.
+Nothing else in the loop changes — `NoteSender`, calibration, the web UI and
+`all_notes_off()` on shutdown are all transport-agnostic.
+
+`pyproject.toml`: add `bleak`.
+
+## Verification
+
+1. `ATI` on the module — confirms the Bluefruit LE variant and its firmware
+   version (the USB PID alone does not distinguish it from the Basic Proto).
+2. Compile via the IDE-bundled `arduino-cli` before flashing.
+3. Throwaway probe script (scratchpad): scan by service UUID → report the
+   discovered device → decode and print notified values. Validates end-to-end
+   **before** `launch.py` is touched.
+4. `--source ble --ui` plus the MIDI monitor and WebSocket state checks already
+   written for the serial version.
+5. Link-loss test: power down / walk the board out of range → the note must
+   release (value → 0), not hang.
+
+## Out of scope
+
+- Battery / power management on the Feather.
+- Multiple simultaneous sensors or boards.
+- Bonding, pairing, or encryption — the payload is a capacitance reading.
+- Touching the legacy CC scripts (`arduino_cc_bridge.py`, `midi_cc_bridge.py`).
