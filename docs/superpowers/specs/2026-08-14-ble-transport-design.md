@@ -2,7 +2,7 @@
 
 **Date:** 2026-08-14
 **Branch:** `single-note-ble` (off `single-note`)
-**Status:** approved, pending implementation
+**Status:** implemented and verified on hardware
 
 ## Context
 
@@ -63,7 +63,7 @@ rather than dependent on what is left in the module's NVM:
 AT+GATTCLEAR
 AT+GAPDEVNAME=BioMusic
 AT+GATTADDSERVICE=UUID=0xFFF0
-AT+GATTADDCHAR=UUID=0xFFF1,PROPERTIES=0x12,MIN_LEN=2,MAX_LEN=2,DATATYPE=2,VALUE=00-00
+AT+GATTADDCHAR=UUID=0xFFF1,PROPERTIES=0x12,MIN_LEN=2,MAX_LEN=2,VALUE=00-00
 AT+GAPSETADVDATA=02-01-06-03-02-F0-FF
 AT+GATTLIST                (debug echo of the resulting table)
 ATZ                        (reset so the new GATT table takes effect)
@@ -72,11 +72,25 @@ ATZ                        (reset so the new GATT table takes effect)
 `AT+GATTADDCHAR` returns the characteristic index; it is captured and reused for
 every update (`AT+GATTCHAR=<idx>,<value>`).
 
-`DATATYPE=2` (BYTEARRAY) with explicit little-endian hex bytes (`LL-HH`) is used
-rather than `DATATYPE=3` (INTEGER) with a decimal value: INTEGER packing depends
-on firmware interpretation, whereas the byte form is what Adafruit's own examples
-use and is unambiguous. The wire format is identical either way — uint16
-little-endian — so nothing downstream is affected.
+**No `DATATYPE` parameter at all** (measured, not assumed). This module ships
+Bluefruit firmware **0.6.7 (Sep 2015)**, confirmed by `ATI`:
+`BLESPIFRIEND / nRF51822 0x00D6 / 0.6.7 / S110 8.0.0`. That firmware rejects the
+parameter outright:
+
+```
+>>> AT+GATTADDCHAR=UUID=0xFFF1,...,DATATYPE=2,VALUE=00-00
+    Option Error: DATATYPE=2
+    ERROR
+```
+
+Omitting it succeeds and yields the default byte-array behaviour, which is
+exactly what is wanted — values are written as explicit little-endian hex byte
+pairs. `AT+GATTLIST` then confirms
+`ID=01,UUID=0xFFF1,PROPERTIES=0x12,MIN_LEN=2,MAX_LEN=2,VALUE=00-00`.
+
+An earlier revision of this spec specified `DATATYPE=3`, then `DATATYPE=2`; both
+were wrong for this firmware. The failure mode was severe: the sketch's
+`fatal()` handler trapped on the error, so the board never advertised at all.
 
 ### `AT+GAPSETADVDATA` is mandatory, not cosmetic
 
@@ -94,18 +108,37 @@ Setting custom advertising data pushes the device name into the scan response
 rather than the advertisement; discovery by service UUID is unaffected, and the
 name remains available as a fallback filter.
 
-### Sampling vs notification rate
+### Sampling and notification rate — measured, and the reverse of the assumption
 
-The existing sketch samples at 100 Hz (`delay(10)`). Notifying at that rate
-would mean 100 AT round-trips per second over SPI, which the module cannot
-sustain.
+The initial assumption was that the AT round-trip limits throughput, so
+notifications should be throttled. On-device timing disproves it:
 
-**Decision:** keep sampling and the EMA at 100 Hz — the smoothing character
-(λ = 0.1) is preserved — but notify only every 3rd sample, ≈33 Hz. That matches
-the bridge loop's 30 Hz consumption, so no information is lost downstream.
+| Operation | Measured |
+|---|---|
+| `capacitiveSensor(30)` | **~40 ms** ← dominant cost |
+| `capacitiveSensor(10)` | ~11.5 ms |
+| `capacitiveSensor(5)` | ~12 ms (no gain — per-sample settling floor) |
+| `AT+GATTCHAR` + `waitForOK` | **~9 ms** (so the link sustains >100 Hz) |
+
+The capacitive read is the bottleneck, not BLE. Throttling notifications was
+therefore actively harmful — the first working build ran at **5.9 Hz**.
+
+**Decision:** drop the throttle entirely and use `CS_SAMPLES = 10` with a 5 ms
+slack delay. Measured result: **30.7 Hz**, matching the bridge loop's 30 Hz
+consumption exactly. Pushing higher would only produce samples the bridge
+discards.
+
+Fewer samples per read also shortens the EMA's wall-clock time constant
+(~10 samples ⇒ ~0.25 s at 30 Hz versus ~1.7 s at 6 Hz), which is what makes
+touch feel immediate rather than sluggish. The trade is slightly more
+per-sample noise, visible in the waveform; if it causes audible note flapping in
+performance, lowering λ below 0.1 buys smoothness back while keeping most of the
+responsiveness gain.
 
 The sketch keeps a `Serial.print` of the same value for USB debugging, which
-costs nothing when no host is attached.
+costs nothing when no host is attached. `fatal()` re-prints in a loop rather than
+once: the 32u4 discards CDC output written with no host attached, so print-once
+diagnostics are invisible — this cost real debugging time.
 
 ## Python — `src/biomusic/ble_reader.py`
 
