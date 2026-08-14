@@ -30,20 +30,24 @@ Adafruit_BluefruitLE_SPI ble(BLUEFRUIT_SPI_CS, BLUEFRUIT_SPI_IRQ, BLUEFRUIT_SPI_
 static const double LAMBDA = 0.1;
 static double smoothed = 0.0;
 
-// Timing, chosen from on-device measurements rather than assumption:
-//   capacitiveSensor(30) ~40 ms   <- dominant cost
-//   capacitiveSensor(10) ~11.5 ms
-//   capacitiveSensor(5)  ~12 ms   (no gain below 10 — per-sample settling floor)
-//   AT+GATTCHAR round-trip ~9 ms  (so the BLE link sustains >100 Hz)
-// The capacitive read, not the AT round-trip, is the bottleneck: there is no
-// reason to throttle notifications. 10 samples + ~9 ms AT + 5 ms slack lands
-// near 40 Hz, comfortably above the bridge loop's 30 Hz consumption.
+// Samples per capacitive read — matches the original serial test sketch.
 //
-// Fewer samples also shortens the EMA's wall-clock time constant (~10 samples,
-// so ~0.25 s at 40 Hz versus ~1.7 s at the 6 Hz the 30-sample version managed),
-// which is what makes touch feel immediate rather than sluggish.
-static const uint8_t CS_SAMPLES = 10;
+// Two measured properties to keep in mind before changing this value:
+//   - Read time is linear in the sample count: 16.6 ms per sample in the setup
+//     measured here, so 5 -> 12 Hz, 10 -> 6 Hz, 20 -> 3 Hz, 30 -> 2 Hz.
+//   - capacitiveSensor(N) returns a SUM over N samples, not an average, so the
+//     value scale moves with N. Changing this invalidates the a/b/c/d
+//     calibration thresholds and requires recalibrating.
+// Short-term noise measured ~0.03% of signal regardless of N, so raising the
+// count does not help the multi-second wander seen in practice.
+static const uint8_t CS_SAMPLES = 30;
 static const uint16_t LOOP_DELAY_MS = 5;
+
+// Autocalibration disabled, as in the original test sketch. The library default
+// is 20 s; enabling it absorbs baseline wander but also swallows any touch held
+// longer than the period, and re-zeroes the signal after each recalibration.
+// To enable, pass a period in ms (e.g. 20000UL) instead of 0xFFFFFFFF below.
+static const unsigned long AUTOCAL_MILLIS = 0xFFFFFFFF;
 
 static int32_t charId = 0;
 
@@ -59,7 +63,7 @@ static void fatal(const __FlashStringHelper *msg) {
 }
 
 void setup() {
-  cs.set_CS_AutocaL_Millis(0xFFFFFFFF);  // disable autocalibration
+  cs.set_CS_AutocaL_Millis(AUTOCAL_MILLIS);  // disabled — see constant above
 
   Serial.begin(115200);
   // Deliberately not waiting for a USB host — the board must run untethered

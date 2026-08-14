@@ -244,6 +244,33 @@ Two consequences worth recording:
   from a BLE connection-interval limit needs the firmware to notify a loop
   counter. Not yet done.
 
+## Post-implementation finding: what the sensor value actually means
+
+`CapacitiveSensor::capacitiveSensor(N)` does not report an absolute capacitance.
+It reports the **deviation from an internal reference** (`leastTotal`), and it
+returns a **sum over N samples**, not an average. Both matter here:
+
+- **The value scale moves with N.** Changing `CS_SAMPLES` rescales every reading
+  by roughly N, which silently invalidates the a/b/c/d thresholds. Read time is
+  linear in N too — measured 16.6 ms per sample in one setup, so 5 -> 12 Hz,
+  10 -> 6 Hz, 20 -> 3 Hz, 30 -> 2 Hz.
+- **With autocalibration disabled** (`0xFFFFFFFF`, as in the original sketch),
+  the reference is fixed at boot and never updated, so the reading drifts without
+  bound as conditions diverge from the moment of boot. Measured at rest: 48 -> 95
+  in 30 s, a doubling. This is the structural cause of the "signal drifts on its
+  own" symptom — not noise, not the BLE link, not the thresholds.
+
+This also reframes the earlier readings: the ~38 300 on battery and ~6 600 on the
+mains charger were not baselines but *accumulated deviations* since boot.
+
+Consequences:
+- Absolute thresholds only hold for a limited window after boot.
+- Short-term noise measured ~0.03% of signal regardless of N, so raising the
+  sample count cannot suppress the multi-second wander.
+- Enabling autocalibration bounds the drift but swallows touches held longer than
+  its period and re-zeroes after each recalibration. Left disabled here to match
+  the known-good original sketch; revisit deliberately.
+
 ## Out of scope
 
 - Battery / power management on the Feather.
