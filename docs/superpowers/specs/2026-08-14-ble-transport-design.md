@@ -216,6 +216,34 @@ Nothing else in the loop changes — `NoteSender`, calibration, the web UI and
 5. Link-loss test: power down / walk the board out of range → the note must
    release (value → 0), not hang.
 
+## Post-implementation finding: grounding gates the sensor
+
+Measured after the transport was working, because untethered operation is the
+whole point of going wireless:
+
+| Ground reference | Idle | Touch | Works? |
+|---|---|---|---|
+| USB to the Mac | ~1 000 | rises clearly | yes |
+| USB to a mains charger | ~2 240 | ~5 060 (+362 %) | yes |
+| LiPo battery (floating) | ~38 300 | no change | **no** |
+
+On battery the board's ground floats, so the body and the board float together:
+the touch couples them but leaves no reference to measure against. The reading
+rests on a large floating offset the body cannot move, and **no calibration can
+recover it** — there is no signal.
+
+The fix is hardware: a second electrode wired to GND that the performer also
+contacts, making the body part of the measured circuit. This is the standard
+arrangement for battery-powered capacitive instruments and is untested here.
+
+Two consequences worth recording:
+- Calibration thresholds are **not portable across power configurations**.
+- Notification rate also tracks the measured capacitance (5.1 Hz on mains vs
+  30.7 Hz on Mac USB). The capacitive read time grows with capacitance, which
+  explains part of it but not a factor of 6; distinguishing a slow firmware loop
+  from a BLE connection-interval limit needs the firmware to notify a loop
+  counter. Not yet done.
+
 ## Out of scope
 
 - Battery / power management on the Feather.

@@ -110,6 +110,34 @@ ble:
 `note_off`. A dead battery or a walk out of range produces silence, never a note
 sustaining forever in Logic. The reader then reconnects on its own.
 
+### Power and grounding — this determines whether the sensor works at all
+
+Capacitive sensing measures capacitance between the sense pin and the board's
+ground. Touching the electrode adds the body's capacitance *to earth*, so the
+board's ground reference decides whether that addition is measurable. Measured
+on this hardware:
+
+| Ground reference | Idle | Touch | Works? |
+|---|---|---|---|
+| USB to the Mac (earth-referenced) | ~1 000 | rises clearly | yes |
+| USB to a mains charger (transformer) | ~2 240 | ~5 060 (+362 %) | yes |
+| **LiPo battery (fully floating)** | **~38 300** | **no change at all** | **no** |
+
+On battery the board's ground floats: body and board float together, so the
+touch couples them but there is no large reference left to measure against. The
+reading sits on a huge floating offset that the body cannot move. **No
+calibration can fix this** — there is no signal to calibrate.
+
+To run untethered, give the body a path to the board's ground: a **second
+electrode wired to GND** (foil pad, metal strip, wristband) that the performer
+also contacts. The body then becomes part of the measured circuit, which is the
+standard arrangement for battery-powered capacitive instruments. With a plant,
+hold the GND pad in one hand and touch the plant with the other.
+
+Note that thresholds are **not portable between power configurations** — each
+reference gives a different baseline, so recalibrate after changing how the
+board is powered.
+
 ### Troubleshooting
 
 - **The board is never found.** First suspect is a missing
